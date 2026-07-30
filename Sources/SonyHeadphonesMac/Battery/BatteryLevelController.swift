@@ -16,8 +16,17 @@ final class BatteryLevelController: ObservableObject {
     init(
         reader: SonyBatteryLevelProviding,
         refreshIntervalNanoseconds: UInt64 = 60_000_000_000,
-        warmUpRetryDelayNanoseconds: UInt64 = 1_000_000_000,
-        warmUpMaxAttempts: Int = 5
+        warmUpRetryDelayNanoseconds: UInt64 = 2_000_000_000,
+        // Only matters while stuck at exactly 0 (see warmUp) — a real
+        // reading, including a genuine 0%, stops this immediately. A short
+        // window (originally ~4s) wasn't enough: that only covered the app
+        // restarting while the Mac's Bluetooth connection to the
+        // headphones was already long-established and synced. Confirmed
+        // against real use that starting *everything* from scratch (Mac
+        // reboot / headphones freshly turned on right as the app starts)
+        // needs much longer for macOS's own battery indicator to sync —
+        // up to a minute, not a few seconds.
+        warmUpMaxAttempts: Int = 30
     ) {
         self.reader = reader
         self.refreshIntervalNanoseconds = refreshIntervalNanoseconds
@@ -39,11 +48,13 @@ final class BatteryLevelController: ObservableObject {
     }
 
     /// Right after connecting, macOS's own battery property has been
-    /// observed briefly reading 0 before its Bluetooth battery-indicator
-    /// handshake finishes syncing with the device — without this, that
-    /// transient 0 would stick around for a full `refreshIntervalNanoseconds`
-    /// (up to a minute) instead of correcting itself within a few seconds.
-    /// Only retries while the reading is exactly 0; a real 0% or an
+    /// observed reading 0 for up to roughly a minute before its Bluetooth
+    /// battery-indicator handshake finishes syncing with the device —
+    /// worst case when the Mac's Bluetooth connection to the headphones is
+    /// itself brand new (Mac just rebooted, or the headphones were just
+    /// turned on right as the app started), not just when this app
+    /// restarts against an already-connected, already-synced device. Only
+    /// retries while the reading is exactly 0; a real 0% or an
     /// unavailable (nil) reading is accepted immediately.
     private func warmUp(device: BluetoothDeviceInfo) async {
         for attempt in 0..<warmUpMaxAttempts {
