@@ -13,6 +13,7 @@ struct MenuBarContentView: View {
     @ObservedObject var loginItemController: LoginItemController
     @ObservedObject var volumeController: VolumeController
     @ObservedObject var sonyProtocolClient: SonyDeviceProtocolClient
+    @ObservedObject var radioController: RadioController
     var onSelectNoiseCancellingMode: (SonyNoiseCancellingMode) -> Void = { _ in }
     var onSelectEqualizerPreset: (SonyEqualizerSlot) -> Void = { _ in }
     var onCommitEqualizerBands: (SonyEqualizerBands) -> Void = { _ in }
@@ -85,6 +86,10 @@ struct MenuBarContentView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            Divider()
+
+            RadioControlView(radioController: radioController)
 
             Divider()
 

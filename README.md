@@ -1,14 +1,17 @@
-# SonyHeadphonesMac — Fase 5
+# SonyHeadphonesMac — Fase 6
 
 App de menú (menu bar) para macOS que detecta la conexión/desconexión de un
 Sony WH-1000XM5 por Bluetooth, muestra un HUD animado de "conectado" al
-estilo AirPods, controla su volumen, y controla (en el menú de producción,
-no solo debug) el **modo de cancelación de ruido** (Off / Ambiente /
-Cancelación) y el **ecualizador** (9 presets de fábrica + 3 slots
-personalizados con 6 bandas cada uno) vía el protocolo propietario de Sony
-sobre RFCOMM. La app se registra sola como login item al primer arranque,
-por lo que una vez instalada/corrida una vez, se inicia sola en cada sesión
-y detecta el audífono sin ninguna acción del usuario.
+estilo AirPods (y el mismo modelo 3D, a menor tamaño, dentro del propio
+menú), controla su volumen, y controla (en el menú de producción, no solo
+debug) el **modo de cancelación de ruido** (Off / Ambiente / Cancelación) y
+el **ecualizador** (9 presets de fábrica + 3 slots personalizados con 6
+bandas cada uno) vía el protocolo propietario de Sony sobre RFCOMM. También
+incluye una sección de **radio por internet** (estaciones aleatorias vía la
+API gratuita Radio Browser), independiente de si el audífono está
+conectado. La app se registra sola como login item al primer arranque, por
+lo que una vez instalada/corrida una vez, se inicia sola en cada sesión y
+detecta el audífono sin ninguna acción del usuario.
 
 El protocolo de Sony no es público — se reconstruyó mediante ingeniería
 inversa (captura de tráfico real con Android + `adb` + `tshark`, más
@@ -119,6 +122,13 @@ Sources/SonyHeadphonesMac/
     SonyRFCOMMChannelConnecting.swift  — protocolo (permite inyectar un fake en tests)
     IOBluetoothSonyChannel.swift       — implementación real: SDP query + IOBluetoothRFCOMMChannel
     SonyDeviceProtocolClient.swift     — orquestador: handshake + peticiones + confirmación + log de bytes crudos
+  Radio/
+    RadioStation.swift                 — struct de datos (nombre, país, URL del stream)
+    RadioStationProviding.swift        — protocolo (permite inyectar un fake en tests)
+    RadioBrowserClient.swift           — implementación real: API gratuita radio-browser.info
+    RadioAudioPlaying.swift            — protocolo de reproducción (permite inyectar un fake en tests)
+    AVPlayerRadioAudioPlayer.swift     — implementación real con AVPlayer
+    RadioController.swift              — ObservableObject: fetch/play + historial simple de ida/vuelta
 
 Resources/
   Sony_WH-1000XM5.usdz                 — modelo 3D (ver CREDITS.md)
@@ -141,6 +151,10 @@ Tests/SonyHeadphonesMacTests/
   SonyDeviceProtocolClientTests.swift
   SonyCommandTests.swift
   SonyEqualizerTests.swift
+  RadioBrowserClientTests.swift
+  FakeRadioStationProviding.swift
+  FakeRadioAudioPlaying.swift
+  RadioControllerTests.swift
 ```
 
 Toda la lógica de negocio (matching de dispositivo, máquina de estados,
@@ -310,6 +324,19 @@ APP=$(find ~/Library/Developer/Xcode/DerivedData -maxdepth 1 -iname "SonyHeadpho
 
 Deja pasar 20-30s entre reconexiones si vas a repetir — reconectar muy
 seguido parece afectar la confiabilidad de las respuestas.
+
+## Radio
+
+Sección independiente del Sony (no requiere el audífono conectado — solo
+reproduce por la salida de audio del sistema que esté activa en ese
+momento). Usa la [Radio Browser API](https://api.radio-browser.info/),
+gratuita y sin necesidad de API key — solo pide identificarse vía
+`User-Agent`. "Siguiente" pide una estación aleatoria nueva; "Anterior"
+retrocede por el historial ya visitado sin volver a pedir nada a la red;
+pedir una estación nueva después de retroceder descarta la rama "hacia
+adelante" abandonada (semántica normal de historial de navegador).
+Reproducción vía `AVPlayer` sobre la URL resuelta del stream (`url_resolved`,
+con `url` como respaldo si viene vacía).
 
 ## Checklist de prueba manual (con el WH-1000XM5 real)
 

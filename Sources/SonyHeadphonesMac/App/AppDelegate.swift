@@ -14,6 +14,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         audioService: CoreAudioVolumeService()
     )
     lazy var sonyProtocolClient = SonyDeviceProtocolClient(channel: IOBluetoothSonyChannel())
+    lazy var radioController = RadioController(
+        provider: RadioBrowserClient(),
+        player: AVPlayerRadioAudioPlayer()
+    )
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         store.$lastConnectionEvent
@@ -124,6 +128,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 self?.selectEqualizerPreset(.bright)
+            }
+        }
+        if ProcessInfo.processInfo.arguments.contains("--radio-test") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self else { return }
+                Task {
+                    await self.radioController.next().value
+                    print("[RadioTest] estación: \(self.radioController.currentStation?.name ?? "nil") — \(self.radioController.currentStation?.country ?? "?")")
+                    print("[RadioTest] reproduciendo: \(self.radioController.isPlaying)")
+                    print("[RadioTest] error: \(self.radioController.errorMessage ?? "ninguno")")
+                }
             }
         }
         #endif
