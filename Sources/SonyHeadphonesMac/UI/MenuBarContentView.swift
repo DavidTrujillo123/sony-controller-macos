@@ -32,20 +32,16 @@ struct MenuBarContentView: View {
         VStack(alignment: .leading, spacing: 10) {
             ZStack {
                 if let mode = sonyProtocolClient.noiseCancellingMode {
-                    // Heavier blur washes the thin waveform bars out to
-                    // near-nothing while the little solid badge circle
-                    // survives, which visually reads as an off-center blob
-                    // instead of the icon — keep the blur light and lean on
-                    // opacity/scale instead for a "glow" that still reads
-                    // as the actual glyph.
+                    // A solid silhouette (unlike the old waveform glyphs)
+                    // keeps enough mass under blur to still read clearly as
+                    // the icon instead of washing out or collapsing into an
+                    // off-center blob.
                     Image(systemName: mode.iconName)
-                        .symbolRenderingMode(.hierarchical)
                         .font(.system(size: 110, weight: .bold))
                         .foregroundStyle(Color.accentColor)
-                        .opacity(0.35)
-                        .blur(radius: 6)
+                        .opacity(0.3)
+                        .blur(radius: 10)
                         .scaleEffect(1.3)
-                        .symbolEffect(.variableColor.iterative, options: .repeating, isActive: true)
                         .transition(.opacity)
                 }
                 HeadphoneModelView()
