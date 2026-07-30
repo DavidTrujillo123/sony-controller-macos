@@ -141,6 +141,7 @@ final class SonyDeviceProtocolClient: ObservableObject {
         var capturedTask: Task<Void, Never>?
         channel.connect(to: device) { [weak self] success in
             guard let self else { return }
+            guard self.connectionGeneration == generation else { return }
             self.isConnected = success
             self.log(success ? "Canal RFCOMM abierto" : "No se pudo abrir el canal RFCOMM")
             guard success else {
@@ -204,10 +205,23 @@ final class SonyDeviceProtocolClient: ObservableObject {
         connectionGeneration += 1
         let generation = connectionGeneration
         log("Conectando a \(device.name) (\(device.address)) para poner ANC en \(mode)…")
+        // Scheduled *before* connect() — if the underlying RFCOMM
+        // connect/SDP query itself hangs and its completion never fires
+        // (observed against real hardware), this used to be the only
+        // thing that would ever clear isBusy, and it was scheduled from
+        // *inside* that completion, so it never ran either. That left the
+        // UI permanently stuck on a spinner with no recovery short of
+        // quitting the app. Scheduling it up front guarantees a bound
+        // regardless of where things get stuck downstream.
+        scheduleGiveUpWaitingForConfirmation(generation: generation)
 
         var capturedTask: Task<Void, Never>?
         channel.connect(to: device) { [weak self] success in
             guard let self else { return }
+            // The give-up timer above may have already fired and a newer
+            // request started by the time this (possibly slow/hung)
+            // connect finally completes — don't act on stale state.
+            guard self.connectionGeneration == generation else { return }
             self.isConnected = success
             self.log(success ? "Canal RFCOMM abierto" : "No se pudo abrir el canal RFCOMM")
             guard success else {
@@ -228,7 +242,6 @@ final class SonyDeviceProtocolClient: ObservableObject {
                 // them right after *sending* let the UI flash back to the
                 // old mode before the real change landed, which invited a
                 // second tap that raced the still-in-flight first one.
-                self.scheduleGiveUpWaitingForConfirmation(generation: generation)
             }
             self.probeTask = task
             capturedTask = task
@@ -236,10 +249,6 @@ final class SonyDeviceProtocolClient: ObservableObject {
         return capturedTask
     }
 
-    /// Safety net: if the device never confirms a SET (dropped packet,
-    /// notification flood delaying it indefinitely, etc.), don't leave the
-    /// UI stuck disabled forever — give up after a while and let the user
-    /// try again.
     /// Safety net for `connectAndProbe`: unlike a SET, its commands aren't
     /// individually confirmed, so nothing else guarantees `isBusy` clears
     /// if its task never reaches the end of its command loop (e.g. gets
@@ -257,6 +266,13 @@ final class SonyDeviceProtocolClient: ObservableObject {
         }
     }
 
+    /// Safety net: if the device never confirms an ANC SET (dropped
+    /// packet, notification flood delaying it indefinitely, the RFCOMM
+    /// connect itself hanging before it even gets that far, etc.), don't
+    /// leave the UI stuck disabled forever — give up after a while and let
+    /// the user try again. Must be scheduled *before* `channel.connect()`
+    /// is even called (see call site) so a hang anywhere downstream — not
+    /// just "device didn't confirm" — is still bounded.
     private func scheduleGiveUpWaitingForConfirmation(generation: Int) {
         Task { [weak self] in
             guard let self else { return }
@@ -329,10 +345,15 @@ final class SonyDeviceProtocolClient: ObservableObject {
         connectionGeneration += 1
         let generation = connectionGeneration
         log("Conectando a \(device.name) (\(device.address)) para poner EQ en \(slot.displayName)…")
+        // Scheduled before connect() — see the identical comment in
+        // connectAndSetNoiseCancellingMode for why (a hung connect used to
+        // leave isBusy stuck forever with no recovery).
+        scheduleGiveUpWaitingForEqualizerConfirmation(generation: generation)
 
         var capturedTask: Task<Void, Never>?
         channel.connect(to: device) { [weak self] success in
             guard let self else { return }
+            guard self.connectionGeneration == generation else { return }
             self.isConnected = success
             self.log(success ? "Canal RFCOMM abierto" : "No se pudo abrir el canal RFCOMM")
             guard success else {
@@ -352,7 +373,6 @@ final class SonyDeviceProtocolClient: ObservableObject {
                 self.requestEqualizerStatus()
                 // Same rationale as the ANC flow: isBusy/pendingEqualizerSlot
                 // clear on the device's actual confirmation, not here.
-                self.scheduleGiveUpWaitingForEqualizerConfirmation(generation: generation)
             }
             self.probeTask = task
             capturedTask = task
@@ -360,6 +380,9 @@ final class SonyDeviceProtocolClient: ObservableObject {
         return capturedTask
     }
 
+    /// Safety net for EQ writes/selects — see the identical rationale in
+    /// `scheduleGiveUpWaitingForConfirmation` (ANC). Must be scheduled
+    /// before `channel.connect()` for the same reason.
     private func scheduleGiveUpWaitingForEqualizerConfirmation(generation: Int) {
         Task { [weak self] in
             guard let self else { return }

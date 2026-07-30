@@ -8,12 +8,18 @@ final class FakeSonyRFCOMMChannel: SonyRFCOMMChannelConnecting {
     var onLog: ((String) -> Void)?
 
     var connectResult = true
+    /// Simulates the real RFCOMM connect (SDP query + channel open) simply
+    /// never calling back — observed against real hardware. `connect()`
+    /// still records `connectedDevice` so a test can tell a connect
+    /// attempt happened, it just never resolves.
+    var hangsOnConnect = false
     private(set) var connectedDevice: BluetoothDeviceInfo?
     private(set) var sentFrames: [[UInt8]] = []
     private(set) var disconnectCallCount = 0
 
     func connect(to device: BluetoothDeviceInfo, completion: @escaping (Bool) -> Void) {
         connectedDevice = device
+        guard !hangsOnConnect else { return }
         completion(connectResult)
     }
 

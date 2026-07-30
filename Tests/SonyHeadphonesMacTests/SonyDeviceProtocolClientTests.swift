@@ -357,6 +357,28 @@ final class SonyDeviceProtocolClientTests: XCTestCase {
         XCTAssertNil(client.pendingNoiseCancellingMode)
     }
 
+    /// Regression test: the safety-net timeout used to be scheduled only
+    /// *inside* the RFCOMM connect's completion closure, so if the
+    /// underlying connect (SDP query / channel open) itself hung and never
+    /// called back — observed against real hardware — the timeout never
+    /// got scheduled either, leaving isBusy stuck forever with no
+    /// recovery short of quitting the app. Reported as "the ANC/EQ picker
+    /// gets stuck loading and never comes back".
+    func testGivesUpWaitingForConfirmationEvenIfConnectItselfHangs() async throws {
+        let channel = FakeSonyRFCOMMChannel()
+        channel.hangsOnConnect = true
+        let client = makeClient(channel: channel, confirmationTimeoutNanoseconds: 10_000_000)
+
+        let task = client.connectAndSetNoiseCancellingMode(device: device, mode: .noiseCancelling)
+        XCTAssertNil(task, "connect() never calls back, so no task can be captured")
+        XCTAssertTrue(client.isBusy)
+
+        try await Task.sleep(nanoseconds: 60_000_000)
+
+        XCTAssertFalse(client.isBusy)
+        XCTAssertNil(client.pendingNoiseCancellingMode)
+    }
+
     func testIgnoredRequestDoesNotChangePendingNoiseCancellingMode() {
         let channel = FakeSonyRFCOMMChannel()
         let client = makeClient(channel: channel)
@@ -483,6 +505,22 @@ final class SonyDeviceProtocolClientTests: XCTestCase {
         let client = makeClient(channel: channel, confirmationTimeoutNanoseconds: 10_000_000)
 
         await client.connectAndSetEqualizer(device: device, slot: .custom1, bands: .flat)?.value
+        XCTAssertTrue(client.isBusy)
+
+        try await Task.sleep(nanoseconds: 60_000_000)
+
+        XCTAssertFalse(client.isBusy)
+        XCTAssertNil(client.pendingEqualizerSlot)
+    }
+
+    /// Same regression as `testGivesUpWaitingForConfirmationEvenIfConnectItselfHangs`, for EQ.
+    func testEqualizerGivesUpWaitingForConfirmationEvenIfConnectItselfHangs() async throws {
+        let channel = FakeSonyRFCOMMChannel()
+        channel.hangsOnConnect = true
+        let client = makeClient(channel: channel, confirmationTimeoutNanoseconds: 10_000_000)
+
+        let task = client.connectAndSetEqualizer(device: device, slot: .custom1, bands: .flat)
+        XCTAssertNil(task)
         XCTAssertTrue(client.isBusy)
 
         try await Task.sleep(nanoseconds: 60_000_000)
