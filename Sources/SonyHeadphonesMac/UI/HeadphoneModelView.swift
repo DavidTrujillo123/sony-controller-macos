@@ -66,6 +66,11 @@ struct HeadphoneModelView: NSViewRepresentable {
             fit(container, targetSize: targetSize)
             modelNode.addChildNode(container)
         }
+        // The raw asset's own "front" (0°) is a side profile — rotating
+        // 90° around Y brings it to a dead-on frontal view (both ear cups,
+        // headband arching over the top), confirmed by rendering the model
+        // at 0/90/180/270° and comparing against the reference frontal shot.
+        modelNode.eulerAngles.y = .pi / 2
         scene.rootNode.addChildNode(modelNode)
 
         return scene
