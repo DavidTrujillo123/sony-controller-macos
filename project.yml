@@ -40,6 +40,12 @@ targets:
         CFBundlePackageType: APPL
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        # Many internet radio streams are plain http:// (confirmed against
+        # real Radio Browser results), which App Transport Security blocks
+        # by default — without this, AVPlayer just silently fails to load
+        # them and nothing plays.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
 
   SonyHeadphonesMacTests:
     type: bundle.unit-test

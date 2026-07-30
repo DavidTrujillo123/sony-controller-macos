@@ -33,6 +33,12 @@ struct RadioBrowserClient: RadioStationProviding {
             URLQueryItem(name: "order", value: "random"),
             URLQueryItem(name: "limit", value: "1"),
             URLQueryItem(name: "hidebroken", value: "true"),
+            // Without something that varies per call, an intermediate cache
+            // (confirmed against the real API — identical requests kept
+            // returning the exact same "random" station every time) just
+            // serves the same cached response, so "random" never actually
+            // changes. This nonce busts that.
+            URLQueryItem(name: "_", value: UUID().uuidString),
         ]
 
         var request = URLRequest(url: components.url!)
