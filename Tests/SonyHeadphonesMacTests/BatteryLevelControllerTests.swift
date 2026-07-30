@@ -7,9 +7,16 @@ final class BatteryLevelControllerTests: XCTestCase {
 
     private func makeController(
         reader: FakeSonyBatteryLevelProviding,
-        refreshIntervalNanoseconds: UInt64 = 10_000_000
+        refreshIntervalNanoseconds: UInt64 = 10_000_000,
+        warmUpRetryDelayNanoseconds: UInt64 = 5_000_000,
+        warmUpMaxAttempts: Int = 5
     ) -> BatteryLevelController {
-        BatteryLevelController(reader: reader, refreshIntervalNanoseconds: refreshIntervalNanoseconds)
+        BatteryLevelController(
+            reader: reader,
+            refreshIntervalNanoseconds: refreshIntervalNanoseconds,
+            warmUpRetryDelayNanoseconds: warmUpRetryDelayNanoseconds,
+            warmUpMaxAttempts: warmUpMaxAttempts
+        )
     }
 
     func testDeviceConnectedReadsBatteryLevelImmediately() async {
@@ -62,6 +69,47 @@ final class BatteryLevelControllerTests: XCTestCase {
         let countAtDisconnect = reader.callCount
         try? await Task.sleep(nanoseconds: 40_000_000)
         XCTAssertEqual(reader.callCount, countAtDisconnect, "must stop refreshing after disconnect")
+    }
+
+    /// Regression test: macOS's own battery property has been observed
+    /// reading 0 briefly right after connecting, before correcting itself
+    /// a few seconds later — without a warm-up retry, that 0 would stick
+    /// around for a full refresh interval (up to a minute in production).
+    func testWarmUpRetriesQuicklyWhenInitialReadingIsZeroThenCorrects() async {
+        let reader = FakeSonyBatteryLevelProviding()
+        reader.resultsQueue = [0, 0, 45]
+        let controller = makeController(
+            reader: reader,
+            refreshIntervalNanoseconds: 500_000_000,
+            warmUpRetryDelayNanoseconds: 5_000_000,
+            warmUpMaxAttempts: 5
+        )
+
+        controller.deviceConnected(device)
+        try? await Task.sleep(nanoseconds: 40_000_000)
+
+        XCTAssertEqual(controller.batteryLevel, 45)
+        controller.deviceDisconnected()
+    }
+
+    /// A 0 that never corrects (real low battery) must still be accepted,
+    /// not retried forever.
+    func testWarmUpAcceptsARealZeroAfterMaxAttempts() async {
+        let reader = FakeSonyBatteryLevelProviding()
+        reader.resultsQueue = Array(repeating: 0, count: 10)
+        let controller = makeController(
+            reader: reader,
+            refreshIntervalNanoseconds: 500_000_000,
+            warmUpRetryDelayNanoseconds: 5_000_000,
+            warmUpMaxAttempts: 3
+        )
+
+        controller.deviceConnected(device)
+        try? await Task.sleep(nanoseconds: 40_000_000)
+
+        XCTAssertEqual(controller.batteryLevel, 0)
+        XCTAssertEqual(reader.callCount, 3)
+        controller.deviceDisconnected()
     }
 
     func testNewConnectionCancelsThePreviousDevicesRefreshLoop() async {

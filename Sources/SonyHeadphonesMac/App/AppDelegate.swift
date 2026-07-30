@@ -144,8 +144,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if ProcessInfo.processInfo.arguments.contains("--battery-test") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
-                print("[BatteryTest] nivel: \(self?.batteryLevelController.batteryLevel.map(String.init) ?? "nil")")
+            Task { [weak self] in
+                for i in 0..<20 {
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    guard let self else { return }
+                    print("[BatteryTest] t=\(i*3)s nivel: \(self.batteryLevelController.batteryLevel.map(String.init) ?? "nil")")
+                }
             }
         }
         if ProcessInfo.processInfo.arguments.contains("--spotify-test") {
