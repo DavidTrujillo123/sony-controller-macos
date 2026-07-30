@@ -42,30 +42,37 @@ final class BatteryLevelController: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: self.refreshIntervalNanoseconds)
                 guard !Task.isCancelled else { return }
-                self.batteryLevel = self.reader.batteryLevel(for: device)
+                self.batteryLevel = await self.read(device: device)
             }
         }
     }
 
     /// Right after connecting, macOS's own battery property has been
-    /// observed reading 0 for up to roughly a minute before its Bluetooth
+    /// observed reading 0 for a while before its Bluetooth
     /// battery-indicator handshake finishes syncing with the device —
     /// worst case when the Mac's Bluetooth connection to the headphones is
-    /// itself brand new (Mac just rebooted, or the headphones were just
-    /// turned on right as the app started), not just when this app
-    /// restarts against an already-connected, already-synced device. Only
-    /// retries while the reading is exactly 0; a real 0% or an
+    /// itself brand new (Mac just rebooted, headphones just turned on).
+    /// Only retries while the reading is exactly 0; a real 0% or an
     /// unavailable (nil) reading is accepted immediately.
     private func warmUp(device: BluetoothDeviceInfo) async {
         for attempt in 0..<warmUpMaxAttempts {
             guard !Task.isCancelled else { return }
-            let level = reader.batteryLevel(for: device)
+            let level = await read(device: device)
             batteryLevel = level
             guard level == 0 else { return }
             if attempt < warmUpMaxAttempts - 1 {
                 try? await Task.sleep(nanoseconds: warmUpRetryDelayNanoseconds)
             }
         }
+    }
+
+    /// Off the main actor — the real reader spawns a subprocess and blocks
+    /// waiting for it (see `IOBluetoothBatteryLevelReader`'s doc comment
+    /// for why it must be a *fresh* process every time, not an in-process
+    /// query), same pattern as `SpotifyController`'s AppleScript calls.
+    private func read(device: BluetoothDeviceInfo) async -> Int? {
+        let reader = self.reader
+        return await Task.detached { reader.batteryLevel(for: device) }.value
     }
 
     func deviceDisconnected() {

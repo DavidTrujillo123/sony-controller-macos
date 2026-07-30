@@ -10,6 +10,18 @@ configs:
   Release: release
 
 targets:
+  BatteryHelper:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Sources/BatteryHelper
+    settings:
+      base:
+        PRODUCT_NAME: BatteryHelper
+        SWIFT_VERSION: "5.0"
+        MACOSX_DEPLOYMENT_TARGET: "13.0"
+        CODE_SIGN_STYLE: Automatic
+
   SonyHeadphonesMac:
     type: application
     platform: macOS
@@ -17,6 +29,16 @@ targets:
       - path: Sources/SonyHeadphonesMac
       - path: Resources
         buildPhase: resources
+    dependencies:
+      - target: BatteryHelper
+    # BatteryHelper is a plain command-line tool, not a framework/appex, so
+    # XcodeGen's `embed:` (which only knows Frameworks/PlugIns/XPCServices
+    # destinations) doesn't apply — copy it into the bundle manually.
+    postCompileScripts:
+      - name: Embed BatteryHelper
+        script: |
+          mkdir -p "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/MacOS"
+          cp "${BUILD_DIR}/${CONFIGURATION}/BatteryHelper" "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/MacOS/BatteryHelper"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.local.sonyheadphonesmac

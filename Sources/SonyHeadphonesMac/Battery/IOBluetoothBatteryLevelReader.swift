@@ -1,33 +1,57 @@
-import IOBluetooth
+import Foundation
 
-/// Reads battery level via `IOBluetoothDevice`'s private `batteryPercentSingle`
-/// selector — not public API, but it's the same mechanism macOS itself uses
-/// to show battery for Bluetooth accessories (confirmed live: it returns
-/// the real charge level for a paired WH-1000XM5, matching what System
-/// Settings shows). Not unit tested directly — it requires a real paired
-/// device and undocumented runtime behavior; covered by manual verification
-/// (see README) and by `BatteryLevelController`'s tests via a fake.
+/// Reads battery level by spawning `BatteryHelper` (embedded in
+/// `Contents/MacOS/`) fresh for every read, rather than querying
+/// `IOBluetoothDevice`'s private `batteryPercentSingle` selector directly
+/// in this (long-running) process.
 ///
-/// This was chosen over Sony's own custom protocol (see `SonyProtocol/`)
-/// because the custom protocol's battery field was never identified (see
-/// `SonyCommand`'s doc comment — battery is flagged "unresolved" there),
-/// while this selector just works, requires no reverse engineering, and is
-/// exactly the same private mechanism already relied on for the AirPods
-/// left/right/case battery readout in Bluetooth preferences.
+/// This indirection exists because of a confirmed real-hardware bug, not
+/// as extra caution: `IOBluetoothDevice`'s private battery property gets
+/// permanently stuck at 0 within a long-running process after the
+/// headphones do a real disconnect/reconnect (physically turned off and
+/// back on) — reproduced with a bare polling loop spanning a real power
+/// cycle, in a process separate from this app, using both a freshly
+/// constructed `IOBluetoothDevice(addressString:)` and a fresh
+/// `IOBluetoothDevice.pairedDevices()` enumeration each time: neither
+/// recovered even after 4+ minutes. A brand new process queried at the
+/// same moment got the correct value immediately, every single time. This
+/// app is itself long-running (a menu bar app), so it hits the exact
+/// scenario that gets stuck — hence spawning a fresh helper process for
+/// every read instead of querying in-process.
+///
+/// Not unit tested directly — it requires the actual compiled helper on
+/// disk and a real paired device; covered by manual verification (see
+/// README). `BatteryLevelController`'s tests use a fake.
 struct IOBluetoothBatteryLevelReader: SonyBatteryLevelProviding {
-    private static let selector = NSSelectorFromString("batteryPercentSingle")
-    private typealias BatteryPercentGetter = @convention(c) (AnyObject, Selector) -> Int32
-
     func batteryLevel(for device: BluetoothDeviceInfo) -> Int? {
-        guard let ioDevice = IOBluetoothDevice(addressString: device.address),
-              ioDevice.responds(to: Self.selector),
-              let objcClass = object_getClass(ioDevice),
-              let implementation = class_getMethodImplementation(objcClass, Self.selector)
+        guard let helperURL = Bundle.main.executableURL?
+            .deletingLastPathComponent()
+            .appendingPathComponent("BatteryHelper")
         else { return nil }
 
-        let getter = unsafeBitCast(implementation, to: BatteryPercentGetter.self)
-        let value = getter(ioDevice, Self.selector)
-        guard (0...100).contains(value) else { return nil }
-        return Int(value)
+        let process = Process()
+        process.executableURL = helperURL
+        process.arguments = [device.address]
+
+        let outputPipe = Pipe()
+        process.standardOutput = outputPipe
+        process.standardError = Pipe() // discard
+
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+        process.waitUntilExit()
+
+        guard process.terminationStatus == 0 else { return nil }
+
+        let data = outputPipe.fileHandleForReading.readDataToEndOfFile()
+        guard let output = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let value = Int(output),
+              (0...100).contains(value)
+        else { return nil }
+
+        return value
     }
 }
