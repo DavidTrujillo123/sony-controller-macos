@@ -93,25 +93,23 @@ struct MenuBarContentView: View {
 
             Divider()
 
-            Text("Opciones")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-
-            Toggle(
-                "Iniciar al iniciar sesión",
-                isOn: Binding(
-                    get: { loginItemController.isEnabled },
-                    set: { _ in loginItemController.toggle() }
+            Menu("Opciones") {
+                Toggle(
+                    "Iniciar al iniciar sesión",
+                    isOn: Binding(
+                        get: { loginItemController.isEnabled },
+                        set: { _ in loginItemController.toggle() }
+                    )
                 )
-            )
+
+                #if DEBUG
+                Toggle("Mostrar botón de HUD de prueba", isOn: $showHUDTestButton)
+                Toggle("Mostrar botón de sondeo de protocolo", isOn: $showProbeButton)
+                #endif
+            }
             .font(.caption)
 
             #if DEBUG
-            Toggle("Mostrar botón de HUD de prueba", isOn: $showHUDTestButton)
-                .font(.caption)
-            Toggle("Mostrar botón de sondeo de protocolo", isOn: $showProbeButton)
-                .font(.caption)
-
             if showHUDTestButton, let onPreviewHUD {
                 Divider()
                 Button("Mostrar HUD de prueba") {
@@ -151,12 +149,6 @@ struct MenuBarContentView: View {
                 NSApplication.shared.terminate(nil)
             }
             .keyboardShortcut("q")
-
-            Divider()
-
-            Text("Modelo 3D: Zalanekee · Sketchfab · CC BY 4.0")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
         }
         .padding(12)
         .frame(width: 220)
