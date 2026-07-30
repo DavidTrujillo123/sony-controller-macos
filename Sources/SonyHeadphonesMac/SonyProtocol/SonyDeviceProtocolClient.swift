@@ -45,6 +45,7 @@ final class SonyDeviceProtocolClient: ObservableObject {
     private let interCommandDelayNanoseconds: UInt64
     private let postCommandDisconnectDelayNanoseconds: UInt64
     private let confirmationTimeoutNanoseconds: UInt64
+    private let probeSafetyNetTimeoutNanoseconds: UInt64
     private var sequenceNumber: UInt8 = 0
     private var receiveBuffer: [UInt8] = []
     private var probeTask: Task<Void, Never>?
@@ -62,12 +63,20 @@ final class SonyDeviceProtocolClient: ObservableObject {
         // shrink this without extensive real-hardware soak testing.
         interCommandDelayNanoseconds: UInt64 = 1_500_000_000,
         postCommandDisconnectDelayNanoseconds: UInt64 = 2_000_000_000,
-        confirmationTimeoutNanoseconds: UInt64 = 6_000_000_000
+        confirmationTimeoutNanoseconds: UInt64 = 6_000_000_000,
+        // A probe's own commands aren't individually confirmed (see
+        // connectAndProbe), so it needs its own, longer safety net rather
+        // than reusing confirmationTimeoutNanoseconds — real hardware has
+        // been observed stalling on a retransmit loop for 20+ seconds
+        // before finally answering, and cutting that off early would just
+        // recreate the "ANC/EQ never load" symptom this is meant to fix.
+        probeSafetyNetTimeoutNanoseconds: UInt64 = 25_000_000_000
     ) {
         self.channel = channel
         self.interCommandDelayNanoseconds = interCommandDelayNanoseconds
         self.postCommandDisconnectDelayNanoseconds = postCommandDisconnectDelayNanoseconds
         self.confirmationTimeoutNanoseconds = confirmationTimeoutNanoseconds
+        self.probeSafetyNetTimeoutNanoseconds = probeSafetyNetTimeoutNanoseconds
         channel.onDataReceived = { [weak self] bytes in
             self?.handleIncoming(bytes)
         }
@@ -124,12 +133,10 @@ final class SonyDeviceProtocolClient: ObservableObject {
         // actually being reset per session.
         receiveBuffer = []
         isBusy = true
-        // Still bumped (even though this function no longer uses the
-        // value itself) so any older pending timeout/auto-disconnect from
-        // a previous SET correctly recognizes this newer connection and
-        // backs off instead of tearing it down.
         connectionGeneration += 1
+        let generation = connectionGeneration
         log("Conectando a \(device.name) (\(device.address))…")
+        scheduleGiveUpOnProbe(generation: generation)
 
         var capturedTask: Task<Void, Never>?
         channel.connect(to: device) { [weak self] success in
@@ -233,6 +240,23 @@ final class SonyDeviceProtocolClient: ObservableObject {
     /// notification flood delaying it indefinitely, etc.), don't leave the
     /// UI stuck disabled forever — give up after a while and let the user
     /// try again.
+    /// Safety net for `connectAndProbe`: unlike a SET, its commands aren't
+    /// individually confirmed, so nothing else guarantees `isBusy` clears
+    /// if its task never reaches the end of its command loop (e.g. gets
+    /// cancelled by something external). Without this, a stuck `isBusy`
+    /// would silently block every future connect/probe/set attempt —
+    /// which would look exactly like "ANC/EQ never load after turning the
+    /// headphones on".
+    private func scheduleGiveUpOnProbe(generation: Int) {
+        Task { [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(nanoseconds: self.probeSafetyNetTimeoutNanoseconds)
+            guard self.connectionGeneration == generation, self.isBusy else { return }
+            self.log("Sondeo sin terminar tras varios segundos — liberando el control")
+            self.isBusy = false
+        }
+    }
+
     private func scheduleGiveUpWaitingForConfirmation(generation: Int) {
         Task { [weak self] in
             guard let self else { return }

@@ -36,10 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     // Populate the current ANC mode + EQ state right away
                     // so the pickers show the right selection immediately
                     // instead of nothing until the user picks something.
-                    self?.sonyProtocolClient.connectAndProbe(
-                        device: device,
-                        commands: [.noiseCancellingStatus, .equalizerStatus]
-                    )
+                    self?.probeUntilLoaded(device: device)
                 case .disconnected:
                     self?.volumeController.deviceDisconnected()
                     self?.sonyProtocolClient.disconnect()
@@ -150,6 +147,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // risks the device replaying/retransmitting a stale message into
         // the next launch's fresh session.
         sonyProtocolClient.disconnect()
+    }
+
+    /// Probes ANC + EQ status on connect, and retries a few times if
+    /// either is still missing afterwards. Against real hardware the
+    /// device occasionally stalls retransmitting for many seconds before
+    /// ever answering a request (see `SonyDeviceProtocolClient`'s ack/
+    /// handshake docs) — without a retry, that one slow/unlucky window
+    /// left the menu permanently showing neither ANC nor EQ state until
+    /// the user changed something manually, even though the device was
+    /// connected the whole time.
+    private func probeUntilLoaded(device: BluetoothDeviceInfo, attempt: Int = 1, maxAttempts: Int = 4) {
+        sonyProtocolClient.connectAndProbe(device: device, commands: [.noiseCancellingStatus, .equalizerStatus])
+        Task { [weak self] in
+            guard let self else { return }
+            for _ in 0..<30 {
+                if !self.sonyProtocolClient.isBusy { break }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+            // Bail if the device disconnected, or a different one connected,
+            // while we were waiting — this retry is only for `device`.
+            guard self.store.connectionState.device == device else { return }
+            let stillMissing = self.sonyProtocolClient.noiseCancellingMode == nil || self.sonyProtocolClient.equalizer == nil
+            guard stillMissing, attempt < maxAttempts else { return }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            self.probeUntilLoaded(device: device, attempt: attempt + 1, maxAttempts: maxAttempts)
+        }
     }
 
     func setNoiseCancellingMode(_ mode: SonyNoiseCancellingMode) {
