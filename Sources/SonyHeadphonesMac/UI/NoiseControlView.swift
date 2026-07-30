@@ -1,8 +1,11 @@
 import SwiftUI
 
 /// Segmented "Noise Control" picker, styled after macOS's own AirPods
-/// noise-control widget in Control Center: three pill buttons with an
-/// icon and label, the active one highlighted with a filled background.
+/// "Listening Mode" widget: same person-silhouette icon family (plain for
+/// Off, waves for the ambient/transparency mode, a minus badge for noise
+/// cancellation). Icon-only — no label text, no animation, plain
+/// background (no Liquid Glass) — the icon shape itself is meant to be
+/// self-explanatory, same as Apple's own version of this control.
 struct NoiseControlView: View {
     let currentMode: SonyNoiseCancellingMode?
     /// The mode the user just tapped, while its change is still in flight.
@@ -19,9 +22,9 @@ struct NoiseControlView: View {
     let onSelect: (SonyNoiseCancellingMode) -> Void
 
     private static let options: [(mode: SonyNoiseCancellingMode, label: String, icon: String)] = [
-        (.noiseCancelling, "Cancelación", "waveform.badge.minus"),
-        (.ambientSound, "Ambiente", "waveform.badge.plus"),
-        (.off, "Desactivado", "waveform"),
+        (.noiseCancelling, "Cancelación", SonyNoiseCancellingMode.noiseCancelling.iconName),
+        (.ambientSound, "Ambiente", SonyNoiseCancellingMode.ambientSound.iconName),
+        (.off, "Desactivado", SonyNoiseCancellingMode.off.iconName),
     ]
 
     var body: some View {
@@ -30,20 +33,17 @@ struct NoiseControlView: View {
                 Button {
                     onSelect(option.mode)
                 } label: {
-                    VStack(spacing: 4) {
+                    Group {
                         if option.mode == pendingMode {
                             ProgressView()
                                 .controlSize(.small)
-                                .frame(height: 17)
                         } else {
                             Image(systemName: option.icon)
                                 .font(.system(size: 15, weight: .medium))
-                                .frame(height: 17)
                         }
-                        Text(option.label)
-                            .font(.caption2)
                     }
                     .frame(maxWidth: .infinity)
+                    .frame(height: 17)
                     .padding(.vertical, 8)
                     .contentShape(Rectangle())
                     .background(
@@ -54,6 +54,7 @@ struct NoiseControlView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(isBusy)
+                .help(option.label)
             }
         }
         .padding(4)
@@ -62,6 +63,19 @@ struct NoiseControlView: View {
 
     private func isHighlighted(_ mode: SonyNoiseCancellingMode) -> Bool {
         mode == pendingMode || (pendingMode == nil && mode == currentMode)
+    }
+}
+
+extension SonyNoiseCancellingMode {
+    /// Shared with `MenuBarContentView`. Same person-silhouette family
+    /// Apple's own AirPods "Listening Mode" menu uses (plain / waves /
+    /// minus-badge), rather than three unrelated waveform glyphs.
+    var iconName: String {
+        switch self {
+        case .noiseCancelling: return "person.fill.badge.minus"
+        case .ambientSound: return "person.wave.2.fill"
+        case .off: return "person.fill"
+        }
     }
 }
 

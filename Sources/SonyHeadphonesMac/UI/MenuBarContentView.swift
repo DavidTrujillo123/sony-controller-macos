@@ -15,10 +15,13 @@ struct MenuBarContentView: View {
     @ObservedObject var sonyProtocolClient: SonyDeviceProtocolClient
     @ObservedObject var radioController: RadioController
     @ObservedObject var batteryLevelController: BatteryLevelController
+    @ObservedObject var spotifyController: SpotifyController
     var onSelectNoiseCancellingMode: (SonyNoiseCancellingMode) -> Void = { _ in }
     var onSelectEqualizerPreset: (SonyEqualizerSlot) -> Void = { _ in }
     var onCommitEqualizerBands: (SonyEqualizerBands) -> Void = { _ in }
     var onPreviewHUD: (() -> Void)? = nil
+    @AppStorage("showRadioSection") private var showRadioSection = true
+    @AppStorage("showSpotifySection") private var showSpotifySection = true
     #if DEBUG
     var onProbeSonyProtocol: (() -> Void)? = nil
     /// Persisted independently of the DEBUG-only buttons themselves so a
@@ -95,9 +98,23 @@ struct MenuBarContentView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Divider()
+            // Both are independent of the Sony protocol (Radio plays over
+            // whatever the system output is, Spotify controls itself) but
+            // still gated on the headphones being connected — with nothing
+            // connected there's no reason to show either.
+            if store.connectionState.isConnected {
+                if showRadioSection {
+                    Divider()
 
-            RadioControlView(radioController: radioController)
+                    RadioControlView(radioController: radioController)
+                }
+
+                if showSpotifySection {
+                    Divider()
+
+                    SpotifyControlView(spotifyController: spotifyController)
+                }
+            }
 
             Divider()
 
@@ -109,6 +126,9 @@ struct MenuBarContentView: View {
                         set: { _ in loginItemController.toggle() }
                     )
                 )
+
+                Toggle("Mostrar radio", isOn: $showRadioSection)
+                Toggle("Mostrar Spotify", isOn: $showSpotifySection)
 
                 #if DEBUG
                 Toggle("Mostrar botón de HUD de prueba", isOn: $showHUDTestButton)

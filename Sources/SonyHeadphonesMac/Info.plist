@@ -25,6 +25,8 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>SonyHeadphonesMac necesita controlar Spotify para mostrar la canción actual y manejar la reproducción.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>SonyHeadphonesMac necesita acceso a Bluetooth para detectar y controlar tus audífonos Sony WH-1000XM5.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
