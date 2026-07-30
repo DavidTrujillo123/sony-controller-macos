@@ -14,6 +14,7 @@ struct MenuBarContentView: View {
     @ObservedObject var volumeController: VolumeController
     @ObservedObject var sonyProtocolClient: SonyDeviceProtocolClient
     @ObservedObject var radioController: RadioController
+    @ObservedObject var batteryLevelController: BatteryLevelController
     var onSelectNoiseCancellingMode: (SonyNoiseCancellingMode) -> Void = { _ in }
     var onSelectEqualizerPreset: (SonyEqualizerSlot) -> Void = { _ in }
     var onCommitEqualizerBands: (SonyEqualizerBands) -> Void = { _ in }
@@ -37,9 +38,16 @@ struct MenuBarContentView: View {
             case .connected(let device):
                 Label(device.name, systemImage: "headphones")
                     .font(.headline)
-                Text("Conectado")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 4) {
+                    Text("Conectado")
+                    Spacer()
+                    if let batteryLevel = batteryLevelController.batteryLevel {
+                        Label("\(batteryLevel)%", systemImage: batteryIconName(for: batteryLevel))
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
                 if let volume = volumeController.volume, volumeController.isAvailable {
                     HStack(spacing: 8) {
@@ -152,5 +160,15 @@ struct MenuBarContentView: View {
         }
         .padding(12)
         .frame(width: 220)
+    }
+
+    private func batteryIconName(for level: Int) -> String {
+        switch level {
+        case ..<10: return "battery.0"
+        case ..<35: return "battery.25"
+        case ..<60: return "battery.50"
+        case ..<85: return "battery.75"
+        default: return "battery.100"
+        }
     }
 }

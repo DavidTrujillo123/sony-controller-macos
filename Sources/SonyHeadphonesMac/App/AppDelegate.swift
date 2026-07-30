@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         audioService: CoreAudioVolumeService()
     )
     lazy var sonyProtocolClient = SonyDeviceProtocolClient(channel: IOBluetoothSonyChannel())
+    lazy var batteryLevelController = BatteryLevelController(reader: IOBluetoothBatteryLevelReader())
     lazy var radioController = RadioController(
         provider: RadioBrowserClient(),
         player: AVPlayerRadioAudioPlayer()
@@ -33,12 +34,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 switch state {
                 case .connected(let device):
                     self?.volumeController.deviceConnected()
+                    self?.batteryLevelController.deviceConnected(device)
                     // Populate the current ANC mode + EQ state right away
                     // so the pickers show the right selection immediately
                     // instead of nothing until the user picks something.
                     self?.probeUntilLoaded(device: device)
                 case .disconnected:
                     self?.volumeController.deviceDisconnected()
+                    self?.batteryLevelController.deviceDisconnected()
                     self?.sonyProtocolClient.disconnect()
                 }
             }
@@ -136,6 +139,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     print("[RadioTest] reproduciendo: \(self.radioController.isPlaying)")
                     print("[RadioTest] error: \(self.radioController.errorMessage ?? "ninguno")")
                 }
+            }
+        }
+        if ProcessInfo.processInfo.arguments.contains("--battery-test") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                print("[BatteryTest] nivel: \(self?.batteryLevelController.batteryLevel.map(String.init) ?? "nil")")
             }
         }
         #endif

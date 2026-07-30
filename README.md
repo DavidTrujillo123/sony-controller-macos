@@ -1,17 +1,18 @@
-# SonyHeadphonesMac — Fase 6
+# SonyHeadphonesMac — Fase 7
 
 App de menú (menu bar) para macOS que detecta la conexión/desconexión de un
 Sony WH-1000XM5 por Bluetooth, muestra un HUD animado de "conectado" al
 estilo AirPods (y el mismo modelo 3D, a menor tamaño, dentro del propio
-menú), controla su volumen, y controla (en el menú de producción, no solo
-debug) el **modo de cancelación de ruido** (Off / Ambiente / Cancelación) y
-el **ecualizador** (9 presets de fábrica + 3 slots personalizados con 6
-bandas cada uno) vía el protocolo propietario de Sony sobre RFCOMM. También
-incluye una sección de **radio por internet** (estaciones aleatorias vía la
-API gratuita Radio Browser), independiente de si el audífono está
-conectado. La app se registra sola como login item al primer arranque, por
-lo que una vez instalada/corrida una vez, se inicia sola en cada sesión y
-detecta el audífono sin ninguna acción del usuario.
+menú), controla su volumen y muestra su **nivel de batería**, y controla
+(en el menú de producción, no solo debug) el **modo de cancelación de
+ruido** (Off / Ambiente / Cancelación) y el **ecualizador** (9 presets de
+fábrica + 3 slots personalizados con 6 bandas cada uno) vía el protocolo
+propietario de Sony sobre RFCOMM. También incluye una sección de **radio
+por internet** (estaciones aleatorias vía la API gratuita Radio Browser),
+independiente de si el audífono está conectado. La app se registra sola
+como login item al primer arranque, por lo que una vez instalada/corrida
+una vez, se inicia sola en cada sesión y detecta el audífono sin ninguna
+acción del usuario.
 
 El protocolo de Sony no es público — se reconstruyó mediante ingeniería
 inversa (captura de tráfico real con Android + `adb` + `tshark`, más
@@ -129,6 +130,10 @@ Sources/SonyHeadphonesMac/
     RadioAudioPlaying.swift            — protocolo de reproducción (permite inyectar un fake en tests)
     AVPlayerRadioAudioPlayer.swift     — implementación real con AVPlayer
     RadioController.swift              — ObservableObject: fetch/play + historial simple de ida/vuelta
+  Battery/
+    SonyBatteryLevelProviding.swift     — protocolo (permite inyectar un fake en tests)
+    IOBluetoothBatteryLevelReader.swift — implementación real: selector privado de IOBluetoothDevice
+    BatteryLevelController.swift        — ObservableObject: refresco periódico mientras esté conectado
 
 Resources/
   Sony_WH-1000XM5.usdz                 — modelo 3D (ver CREDITS.md)
@@ -155,6 +160,8 @@ Tests/SonyHeadphonesMacTests/
   FakeRadioStationProviding.swift
   FakeRadioAudioPlaying.swift
   RadioControllerTests.swift
+  FakeSonyBatteryLevelProviding.swift
+  BatteryLevelControllerTests.swift
 ```
 
 Toda la lógica de negocio (matching de dispositivo, máquina de estados,
@@ -255,12 +262,10 @@ tratarse con sospecha hasta verificarse así.
 ### Sin resolver
 
 - **Batería**: `batteryLevelRequestPayload` (`[0x02, 0x02]`) no obtiene
-  respuesta, probado varias veces en aislamiento. No aparece como un campo
-  reconocible en la captura de Android tampoco. Es probable que la batería
-  se reporte por un mecanismo estándar de Bluetooth (p. ej. reporte de
-  batería de HFP) en vez de por este protocolo propietario — que es
-  además la razón por la que macOS/Android ya la muestran sin necesitar
-  nada de este código.
+  respuesta, probado varias veces en aislamiento, y no aparece como un
+  campo reconocible en la captura de Android tampoco — se abandonó esta
+  vía. **Resuelto por otro camino**: ver "Batería" más abajo — no hizo
+  falta el protocolo propietario para nada.
 - El campo `0xc9,0x01` (opcodes `0xc8`/`0xc9`) resultó ser una lista de
   opciones configurables para el botón personalizado (se vieron los
   strings `"opNC"`, `"opASM"`, `"opNCASMOff"`, `"keyCustomBtn"`) — no es
@@ -324,6 +329,25 @@ APP=$(find ~/Library/Developer/Xcode/DerivedData -maxdepth 1 -iname "SonyHeadpho
 
 Deja pasar 20-30s entre reconexiones si vas a repetir — reconectar muy
 seguido parece afectar la confiabilidad de las respuestas.
+
+## Batería
+
+No usa el protocolo propietario de Sony — se resolvió con `IOBluetoothDevice`,
+que expone un selector privado (no documentado, sin declarar en el header
+público) `batteryPercentSingle` que devuelve el porcentaje real de carga.
+Es el mismo mecanismo interno que macOS ya usa para mostrar la batería de
+accesorios Bluetooth compatibles (por ejemplo, el desglose de
+izquierda/derecha/estuche de unos AirPods en Ajustes de Sistema usa
+selectores hermanos: `batteryPercentLeft`/`batteryPercentRight`/
+`batteryPercentCase`). Confirmado en vivo contra el WH-1000XM5 real
+(2026-07-30): devuelve el nivel correcto sin abrir ningún canal RFCOMM.
+Como es API privada, el acceso se hace con cautela: se verifica
+`responds(to:)` antes de invocar, y se descarta cualquier valor fuera de
+`0...100` como "no disponible" en vez de asumirlo confiable a ciegas — si
+Apple cambia o quita el selector en una versión futura de macOS, la app
+simplemente deja de mostrar el dato en vez de fallar. Se refresca cada 60s
+mientras el audífono esté conectado (la batería se agota con el tiempo, a
+diferencia del ANC/EQ que no cambian solos).
 
 ## Radio
 
@@ -423,10 +447,6 @@ revisar el entitlement `com.apple.security.device.bluetooth`.
 
 ## Siguientes fases
 
-- **Batería**: investigar si macOS expone el nivel de batería del
-  WH-1000XM5 por una API estándar de `IOBluetooth` (no el protocolo
-  propietario de Sony) — es probablemente el camino correcto dado que
-  macOS ya lo reporta sin ayuda de esta app.
 - **Verificar activación de presets de fábrica**: confirmar (o corregir)
   si escribir la curva propia de un preset realmente lo activa — ver nota
   en "Ecualizador".
