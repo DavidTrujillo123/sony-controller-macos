@@ -93,6 +93,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.setNoiseCancellingMode(.noiseCancelling)
             }
         }
+        if ProcessInfo.processInfo.arguments.contains("--anc-cycle-test") {
+            Task { [weak self] in
+                guard let self else { return }
+                @MainActor func waitUntilIdle() async {
+                    for _ in 0..<30 {
+                        if !self.sonyProtocolClient.isBusy { return }
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    }
+                }
+                await waitUntilIdle()
+                for mode in [SonyNoiseCancellingMode.off, .ambientSound, .noiseCancelling, .off] {
+                    try? await Task.sleep(nanoseconds: 1_000_000_000) // pause like a real user, not a poll
+                    print("[CycleTest] Pidiendo \(mode)…")
+                    self.setNoiseCancellingMode(mode)
+                    await waitUntilIdle()
+                    let landed = self.sonyProtocolClient.noiseCancellingMode == mode
+                    print("[CycleTest] \(mode) -> \(landed ? "OK en el primer intento" : "NO SE APLICÓ")")
+                }
+            }
+        }
         if ProcessInfo.processInfo.arguments.contains("--select-eq-bright") {
             Task { [weak self] in
                 // Wait out the automatic connect-triggered probe (it also

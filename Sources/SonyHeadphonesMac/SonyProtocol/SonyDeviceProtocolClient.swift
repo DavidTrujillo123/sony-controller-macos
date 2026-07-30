@@ -72,10 +72,23 @@ final class SonyDeviceProtocolClient: ObservableObject {
             self?.handleIncoming(bytes)
         }
         channel.onClosed = { [weak self] in
+            // Deliberately does NOT clear isBusy/pendingMode/pendingSlot
+            // here. Every connect() closes whatever channel was already
+            // open *before* opening a new one (see IOBluetoothSonyChannel),
+            // so this fires as a routine step of every single request
+            // after the first — including the request's own — while that
+            // same request is still legitimately in flight. Clearing busy
+            // state here let the UI (and a new tap) think the operation
+            // had finished before it had, while the original request's own
+            // delayed write was still pending; it then landed late, after
+            // a newer request had already reconnected, sending a stale
+            // command over what was by then a different session. This is
+            // exactly what caused "needs 2-3 clicks" to persist even after
+            // the ack/handshake fixes. Busy/pending state is released only
+            // by an actual confirmation, the confirmation-timeout safety
+            // net, or an explicit disconnect() — never by an incidental
+            // channel churn mid-request.
             self?.isConnected = false
-            self?.isBusy = false
-            self?.pendingNoiseCancellingMode = nil
-            self?.pendingEqualizerSlot = nil
             self?.log("Canal cerrado")
         }
         channel.onLog = { [weak self] message in

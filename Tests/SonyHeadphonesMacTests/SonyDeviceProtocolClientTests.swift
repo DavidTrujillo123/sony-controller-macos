@@ -235,6 +235,33 @@ final class SonyDeviceProtocolClientTests: XCTestCase {
         XCTAssertFalse(client.isConnected)
     }
 
+    /// Regression test: every `connect()` closes whatever channel was
+    /// already open *before* opening a new one — including its own, since
+    /// a fresh SET always tears down a lingering probe/previous-session
+    /// channel first. That routine closure must not be mistaken for "the
+    /// pending operation is done" and clear busy/pending state, or the UI
+    /// (and a new tap) would think a change had landed before it actually
+    /// sent, while the original request's still-in-flight write lands
+    /// late over whatever session is open by then. This is what made
+    /// "needs 2-3 clicks" survive even after the ack/handshake fixes.
+    func testChannelClosedDuringPendingSetDoesNotClearBusyOrPendingMode() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        let task = client.connectAndSetNoiseCancellingMode(device: device, mode: .off)
+
+        channel.simulateClosed()
+
+        XCTAssertTrue(client.isBusy)
+        XCTAssertEqual(client.pendingNoiseCancellingMode, .off)
+
+        channel.simulateReceived(setResponseFrame(for: .off))
+        await task?.value
+
+        XCTAssertFalse(client.isBusy)
+        XCTAssertNil(client.pendingNoiseCancellingMode)
+    }
+
     func testDisconnectStopsAndResetsState() async {
         let channel = FakeSonyRFCOMMChannel()
         let client = makeClient(channel: channel)
