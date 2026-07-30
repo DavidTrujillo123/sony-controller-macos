@@ -1,0 +1,163 @@
+import AppKit
+import Combine
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let watcher = IOBluetoothConnectionWatcher()
+    private let hudController = HUDWindowController()
+    private var cancellables = Set<AnyCancellable>()
+
+    lazy var store = HeadphoneStateStore(watcher: watcher)
+    lazy var loginItemController = LoginItemController(service: SMAppServiceLoginItem())
+    lazy var volumeController = VolumeController(
+        locator: CoreAudioSonyDeviceLocator(),
+        audioService: CoreAudioVolumeService()
+    )
+    lazy var sonyProtocolClient = SonyDeviceProtocolClient(channel: IOBluetoothSonyChannel())
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        store.$lastConnectionEvent
+            .compactMap { $0 }
+            .filter { $0.kind == .connected }
+            .sink { [weak self] event in
+                self?.hudController.show(deviceName: event.device.name)
+            }
+            .store(in: &cancellables)
+
+        store.$connectionState
+            .sink { [weak self] state in
+                switch state {
+                case .connected(let device):
+                    self?.volumeController.deviceConnected()
+                    // Populate the current ANC mode + EQ state right away
+                    // so the pickers show the right selection immediately
+                    // instead of nothing until the user picks something.
+                    self?.sonyProtocolClient.connectAndProbe(
+                        device: device,
+                        commands: [.noiseCancellingStatus, .equalizerStatus]
+                    )
+                case .disconnected:
+                    self?.volumeController.deviceDisconnected()
+                    self?.sonyProtocolClient.disconnect()
+                }
+            }
+            .store(in: &cancellables)
+
+        loginItemController.ensureRegisteredAtLaunch()
+        store.start()
+
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--preview-hud") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.previewHUD()
+            }
+        }
+        if ProcessInfo.processInfo.arguments.contains("--probe-sony-protocol") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.probeSonyProtocol()
+            }
+        }
+        if ProcessInfo.processInfo.arguments.contains("--probe-sony-battery-only") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.probeSonyProtocol(commands: [.battery])
+            }
+        }
+        if ProcessInfo.processInfo.arguments.contains("--probe-sony-anc-only") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.probeSonyProtocol(commands: [.noiseCancellingStatus])
+            }
+        }
+        if ProcessInfo.processInfo.arguments.contains("--probe-sony-eq-only") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.probeSonyProtocol(commands: [.equalizerStatus])
+            }
+        }
+        if ProcessInfo.processInfo.arguments.contains("--set-anc-off") {
+            Task { [weak self] in
+                for _ in 0..<30 {
+                    guard let self else { return }
+                    if !self.sonyProtocolClient.isBusy { break }
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                self?.setNoiseCancellingMode(.off)
+            }
+        }
+        if ProcessInfo.processInfo.arguments.contains("--set-anc-ambient") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.setNoiseCancellingMode(.ambientSound)
+            }
+        }
+        if ProcessInfo.processInfo.arguments.contains("--set-anc-nc") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.setNoiseCancellingMode(.noiseCancelling)
+            }
+        }
+        if ProcessInfo.processInfo.arguments.contains("--select-eq-bright") {
+            Task { [weak self] in
+                // Wait out the automatic connect-triggered probe (it also
+                // grabs isBusy) rather than racing it.
+                for _ in 0..<30 {
+                    guard let self else { return }
+                    if !self.sonyProtocolClient.isBusy { break }
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                self?.selectEqualizerPreset(.bright)
+            }
+        }
+        #endif
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        store.stop()
+        // Close the RFCOMM channel cleanly on quit — leaving it dangling
+        // risks the device replaying/retransmitting a stale message into
+        // the next launch's fresh session.
+        sonyProtocolClient.disconnect()
+    }
+
+    func setNoiseCancellingMode(_ mode: SonyNoiseCancellingMode) {
+        guard let device = store.connectionState.device else {
+            print("[SonyProtocol] No hay WH-1000XM5 conectado — no se puede cambiar el modo ANC.")
+            return
+        }
+        sonyProtocolClient.connectAndSetNoiseCancellingMode(device: device, mode: mode)
+    }
+
+    func selectEqualizerPreset(_ slot: SonyEqualizerSlot) {
+        guard let device = store.connectionState.device else {
+            print("[SonyProtocol] No hay WH-1000XM5 conectado — no se puede cambiar el EQ.")
+            return
+        }
+        // Selecting a preset — factory or custom — never touches bands;
+        // that's only for live slider edits (see connectAndSetEqualizer's
+        // doc comment for why using a band write to "select" a factory
+        // preset is wrong: the device applies the bands but then reports
+        // the active slot as Manual instead of the intended preset).
+        sonyProtocolClient.connectAndSelectEqualizerSlot(device: device, slot: slot)
+    }
+
+    func setEqualizerBands(_ bands: SonyEqualizerBands) {
+        guard let device = store.connectionState.device else {
+            print("[SonyProtocol] No hay WH-1000XM5 conectado — no se puede cambiar el EQ.")
+            return
+        }
+        let slot = sonyProtocolClient.equalizer?.slot ?? .custom1
+        sonyProtocolClient.connectAndSetEqualizer(device: device, slot: slot, bands: bands)
+    }
+
+    #if DEBUG
+    func previewHUD() {
+        hudController.show(deviceName: "WH-1000XM5 (prueba)")
+    }
+
+    func probeSonyProtocol(commands: [SonyProbeCommand] = [.battery, .noiseCancellingStatus]) {
+        guard let device = store.connectionState.device else {
+            print("[SonyProtocol] No hay WH-1000XM5 conectado — no se puede sondear.")
+            return
+        }
+        sonyProtocolClient.connectAndProbe(device: device, commands: commands)
+    }
+    #endif
+}

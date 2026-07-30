@@ -1,0 +1,70 @@
+name: SonyHeadphonesMac
+options:
+  bundleIdPrefix: com.local.sonyheadphonesmac
+  deploymentTarget:
+    macOS: "13.0"
+  createIntermediateGroups: true
+
+configs:
+  Debug: debug
+  Release: release
+
+targets:
+  SonyHeadphonesMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/SonyHeadphonesMac
+      - path: Resources
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.local.sonyheadphonesmac
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        ENABLE_HARDENED_RUNTIME: NO
+        CODE_SIGN_STYLE: Automatic
+        MACOSX_DEPLOYMENT_TARGET: "13.0"
+        GENERATE_INFOPLIST_FILE: NO
+    info:
+      path: Sources/SonyHeadphonesMac/Info.plist
+      properties:
+        LSUIElement: true
+        NSBluetoothAlwaysUsageDescription: "SonyHeadphonesMac necesita acceso a Bluetooth para detectar y controlar tus audífonos Sony WH-1000XM5."
+        NSBluetoothPeripheralUsageDescription: "SonyHeadphonesMac necesita acceso a Bluetooth para detectar y controlar tus audífonos Sony WH-1000XM5."
+        NSPrincipalClass: NSApplication
+        CFBundleExecutable: "$(EXECUTABLE_NAME)"
+        CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)"
+        CFBundleName: "$(PRODUCT_NAME)"
+        CFBundlePackageType: APPL
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+
+  SonyHeadphonesMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/SonyHeadphonesMacTests
+      - path: Resources
+        buildPhase: resources
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        MACOSX_DEPLOYMENT_TARGET: "13.0"
+    dependencies:
+      - target: SonyHeadphonesMac
+
+schemes:
+  SonyHeadphonesMac:
+    build:
+      targets:
+        SonyHeadphonesMac: all
+        SonyHeadphonesMacTests: [test]
+    test:
+      config: Debug
+      targets:
+        - SonyHeadphonesMacTests
+    run:
+      config: Debug

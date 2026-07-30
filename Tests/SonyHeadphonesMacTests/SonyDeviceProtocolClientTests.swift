@@ -1,0 +1,476 @@
+import XCTest
+@testable import SonyHeadphonesMac
+
+@MainActor
+final class SonyDeviceProtocolClientTests: XCTestCase {
+    private let device = BluetoothDeviceInfo(name: "WH-1000XM5", address: "AA:BB:CC:DD:EE:FF")
+
+    private func makeClient(
+        channel: FakeSonyRFCOMMChannel,
+        postCommandDisconnectDelayNanoseconds: UInt64 = 1_000_000_000,
+        confirmationTimeoutNanoseconds: UInt64 = 1_000_000_000
+    ) -> SonyDeviceProtocolClient {
+        SonyDeviceProtocolClient(
+            channel: channel,
+            interCommandDelayNanoseconds: 1_000_000,
+            postCommandDisconnectDelayNanoseconds: postCommandDisconnectDelayNanoseconds,
+            confirmationTimeoutNanoseconds: confirmationTimeoutNanoseconds
+        )
+    }
+
+    /// Builds the exact frame the real device sends back to confirm a
+    /// noise-cancelling SET request.
+    private func setResponseFrame(for mode: SonyNoiseCancellingMode) -> [UInt8] {
+        let payload = [SonyCommand.noiseCancellingSetResponseOpcode, SonyCommand.noiseCancellingFieldID]
+            + SonyCommand.noiseCancellingModeValue(for: mode)
+        return SonyPacketCodec.encode(SonyPacket(dataType: SonyCommand.commandDataType, sequenceNumber: 0, payload: payload))
+    }
+
+    /// Builds the frame the real device sends back for an equalizer status
+    /// GET (`0x56`/`0x57`) — this is what confirms an EQ write landed.
+    private func equalizerStatusResponseFrame(slot: SonyEqualizerSlot, bands: SonyEqualizerBands) -> [UInt8] {
+        let payload = [SonyCommand.equalizerGetResponseOpcode, SonyCommand.equalizerFieldID, slot.rawValue, SonyCommand.equalizerBandCountByte]
+            + bands.values
+        return SonyPacketCodec.encode(SonyPacket(dataType: SonyCommand.commandDataType, sequenceNumber: 0, payload: payload))
+    }
+
+    func testSuccessfulConnectSendsInitHandshakeFirst() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        await client.connectAndProbe(device: device)?.value
+
+        XCTAssertTrue(client.isConnected)
+        XCTAssertEqual(channel.connectedDevice, device)
+        XCTAssertFalse(channel.sentFrames.isEmpty)
+
+        let firstPacket = SonyPacketCodec.decode(channel.sentFrames[0])
+        XCTAssertEqual(firstPacket?.dataType, SonyCommand.initDataType)
+        XCTAssertEqual(firstPacket?.payload, [])
+    }
+
+    func testIgnoresNewRequestWhileBusy() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        let firstTask = client.connectAndProbe(device: device, commands: [.battery])
+        XCTAssertTrue(client.isBusy)
+
+        // A second request arriving before the first finishes (e.g. a
+        // duplicate/rapid tap) must be dropped, not cancel-and-replace the
+        // in-flight one — that was the bug that made the ANC picker need
+        // several taps to actually take effect.
+        let secondTask = client.connectAndSetNoiseCancellingMode(device: device, mode: .off)
+        XCTAssertNil(secondTask)
+
+        await firstTask?.value
+
+        // Only the handshake + battery from the first request were sent.
+        XCTAssertEqual(channel.sentFrames.count, 4)
+        XCTAssertFalse(client.isBusy)
+    }
+
+    func testAcceptsNewRequestOnceThePreviousOneFinished() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        await client.connectAndProbe(device: device, commands: [.battery])?.value
+        XCTAssertFalse(client.isBusy)
+
+        let secondTask = client.connectAndSetNoiseCancellingMode(device: device, mode: .off)
+        XCTAssertNotNil(secondTask)
+        await secondTask?.value
+
+        // Still busy — the SET was sent but not yet confirmed by the device.
+        XCTAssertTrue(client.isBusy)
+
+        channel.simulateReceived(setResponseFrame(for: .off))
+
+        XCTAssertFalse(client.isBusy)
+    }
+
+    func testCanProbeASingleCommandInIsolation() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        await client.connectAndProbe(device: device, commands: [.noiseCancellingStatus])?.value
+
+        // Just the handshake (3 frames) + the one requested command — no battery request mixed in.
+        XCTAssertEqual(channel.sentFrames.count, 4)
+        let commandPacket = SonyPacketCodec.decode(channel.sentFrames[3])
+        XCTAssertEqual(commandPacket?.payload, SonyCommand.noiseCancellingStatusRequestPayload)
+    }
+
+    func testProbeSequenceSendsBatteryThenNoiseCancellingRequests() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        await client.connectAndProbe(device: device)?.value
+
+        XCTAssertEqual(channel.sentFrames.count, 5)
+
+        let battery = SonyPacketCodec.decode(channel.sentFrames[3])
+        XCTAssertEqual(battery?.dataType, SonyCommand.commandDataType)
+        XCTAssertEqual(battery?.payload, SonyCommand.batteryLevelRequestPayload)
+
+        let ancStatus = SonyPacketCodec.decode(channel.sentFrames[4])
+        XCTAssertEqual(ancStatus?.dataType, SonyCommand.commandDataType)
+        XCTAssertEqual(ancStatus?.payload, SonyCommand.noiseCancellingStatusRequestPayload)
+    }
+
+    func testSequenceNumbersIncrementAcrossSentPackets() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        await client.connectAndProbe(device: device)?.value
+
+        // The real protocol toggles a single sequence bit rather than
+        // incrementing indefinitely — confirmed against real captures.
+        let sequenceNumbers = channel.sentFrames.compactMap { SonyPacketCodec.decode($0)?.sequenceNumber }
+        XCTAssertEqual(sequenceNumbers, [0, 1, 0, 1, 0])
+    }
+
+    func testFailedConnectDoesNotSendAnything() async {
+        let channel = FakeSonyRFCOMMChannel()
+        channel.connectResult = false
+        let client = makeClient(channel: channel)
+
+        await client.connectAndProbe(device: device)?.value
+
+        XCTAssertFalse(client.isConnected)
+        XCTAssertTrue(channel.sentFrames.isEmpty)
+        XCTAssertTrue(client.connectionLog.contains { $0.contains("No se pudo abrir") })
+    }
+
+    /// Regression test: a prior session leaving a dangling, unterminated
+    /// frame in the receive buffer (channel dropped mid-frame, or a stale
+    /// notification arrived right as the app reconnected for the next
+    /// action) must not corrupt the next session's decode. Reconnecting
+    /// happens on every single ANC/EQ change (each is its own connect), so
+    /// this can happen many times per app run — this bit us once already
+    /// as an "equalizer randomly shows the wrong preset after changing ANC
+    /// mode" report.
+    func testReceiveBufferDoesNotLeakStaleBytesAcrossReconnects() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        // Leftover, never-terminated frame from an earlier session.
+        channel.simulateReceived([SonyPacketCodec.startByte, 0xff, 0xff, 0xff])
+
+        let bands = SonyEqualizerBands(values: [0x0a, 0x14, 0x0a, 0x0a, 0x0a, 0x0a])
+        await client.connectAndProbe(device: device, commands: [.equalizerStatus])?.value
+        channel.simulateReceived(equalizerStatusResponseFrame(slot: .custom1, bands: bands))
+
+        XCTAssertEqual(client.equalizer, SonyEqualizerState(slot: .custom1, bands: bands))
+    }
+
+    func testDecodesAndLogsAValidIncomingFrame() {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+        let frame = SonyPacketCodec.encode(SonyPacket(dataType: 0x0c, sequenceNumber: 7, payload: [0x55]))
+
+        channel.simulateReceived(frame)
+
+        XCTAssertTrue(client.connectionLog.contains { $0.contains("dataType=0x0c") && $0.contains("seq=7") })
+    }
+
+    /// Regression test: acks must carry the *toggled* sequence bit, not an
+    /// echo of the packet being acked — confirmed across 163 request/ack
+    /// pairs in a real capture (2026-07-30). Echoing instead of toggling
+    /// (an earlier version of this code did that) means the device never
+    /// recognizes the ack and keeps retransmitting, which is what caused
+    /// the multi-second stalls before ANC/EQ responses ever arrived.
+    func testAcksNonAckIncomingPacketsWithToggledSequenceNumber() {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        channel.simulateReceived(SonyPacketCodec.encode(SonyPacket(dataType: 0x0c, sequenceNumber: 0, payload: [0x25, 0x00])))
+        channel.simulateReceived(SonyPacketCodec.encode(SonyPacket(dataType: 0x0c, sequenceNumber: 1, payload: [0x25, 0x00])))
+
+        let acks = channel.sentFrames.compactMap(SonyPacketCodec.decode).filter { $0.dataType == SonyCommand.ackDataType }
+        XCTAssertEqual(acks.map(\.sequenceNumber), [1, 0])
+        XCTAssertTrue(acks.allSatisfy { $0.payload == [] })
+    }
+
+    func testDoesNotAckAnIncomingAckPacket() {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+        let ackFrame = SonyPacketCodec.encode(SonyPacket(dataType: SonyCommand.ackDataType, sequenceNumber: 0, payload: []))
+
+        channel.simulateReceived(ackFrame)
+
+        XCTAssertTrue(channel.sentFrames.isEmpty)
+    }
+
+    func testReassemblesFrameDeliveredInFragments() {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+        let frame = SonyPacketCodec.encode(SonyPacket(dataType: 0x0c, sequenceNumber: 2, payload: [0x01, 0x02, 0x03]))
+        let midpoint = frame.count / 2
+
+        channel.simulateReceived(Array(frame[..<midpoint]))
+        XCTAssertFalse(client.connectionLog.contains { $0.contains("seq=2") })
+
+        channel.simulateReceived(Array(frame[midpoint...]))
+        XCTAssertTrue(client.connectionLog.contains { $0.contains("seq=2") })
+    }
+
+    func testMalformedFrameLogsWithoutCrashing() {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        channel.simulateReceived([SonyPacketCodec.startByte, 0xff, 0xff, SonyPacketCodec.endByte])
+
+        XCTAssertTrue(client.connectionLog.contains { $0.contains("no se pudo decodificar") })
+    }
+
+    func testChannelClosedMarksDisconnected() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+        await client.connectAndProbe(device: device)?.value
+        XCTAssertTrue(client.isConnected)
+
+        channel.simulateClosed()
+
+        XCTAssertFalse(client.isConnected)
+    }
+
+    func testDisconnectStopsAndResetsState() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+        await client.connectAndProbe(device: device)?.value
+
+        client.disconnect()
+
+        XCTAssertEqual(channel.disconnectCallCount, 1)
+        XCTAssertFalse(client.isConnected)
+    }
+
+    func testConnectAndSetNoiseCancellingModeSendsInitThenSetPayload() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        await client.connectAndSetNoiseCancellingMode(device: device, mode: .ambientSound)?.value
+
+        XCTAssertEqual(channel.sentFrames.count, 4)
+        let initPacket = SonyPacketCodec.decode(channel.sentFrames[0])
+        XCTAssertEqual(initPacket?.dataType, SonyCommand.initDataType)
+
+        let setPacket = SonyPacketCodec.decode(channel.sentFrames[3])
+        XCTAssertEqual(setPacket?.payload, SonyCommand.setNoiseCancellingModePayload(.ambientSound))
+    }
+
+    func testGetResponseUpdatesPublishedNoiseCancellingMode() {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+        let payload = [SonyCommand.noiseCancellingGetResponseOpcode, SonyCommand.noiseCancellingFieldID]
+            + SonyCommand.noiseCancellingModeValue(for: .noiseCancelling)
+        let frame = SonyPacketCodec.encode(SonyPacket(dataType: SonyCommand.commandDataType, sequenceNumber: 0, payload: payload))
+
+        channel.simulateReceived(frame)
+
+        XCTAssertEqual(client.noiseCancellingMode, .noiseCancelling)
+    }
+
+    func testSetResponseUpdatesPublishedNoiseCancellingMode() {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+        let payload = [SonyCommand.noiseCancellingSetResponseOpcode, SonyCommand.noiseCancellingFieldID]
+            + SonyCommand.noiseCancellingModeValue(for: .off)
+        let frame = SonyPacketCodec.encode(SonyPacket(dataType: SonyCommand.commandDataType, sequenceNumber: 0, payload: payload))
+
+        channel.simulateReceived(frame)
+
+        XCTAssertEqual(client.noiseCancellingMode, .off)
+    }
+
+    func testUnrelatedPacketDoesNotUpdateNoiseCancellingMode() {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+        let frame = SonyPacketCodec.encode(SonyPacket(dataType: SonyCommand.commandDataType, sequenceNumber: 0, payload: [0xaa, 0xbb]))
+
+        channel.simulateReceived(frame)
+
+        XCTAssertNil(client.noiseCancellingMode)
+    }
+
+    func testPendingNoiseCancellingModeIsSetWhileInFlightAndClearedOnlyAfterConfirmation() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        let task = client.connectAndSetNoiseCancellingMode(device: device, mode: .noiseCancelling)
+        XCTAssertEqual(client.pendingNoiseCancellingMode, .noiseCancelling)
+
+        await task?.value
+
+        // Sending the SET isn't enough — clearing "pending" before the
+        // device actually confirms was the bug that let a second tap race
+        // the first (see README "Protocolo Sony" for the writeup).
+        XCTAssertEqual(client.pendingNoiseCancellingMode, .noiseCancelling)
+        XCTAssertTrue(client.isBusy)
+
+        channel.simulateReceived(setResponseFrame(for: .noiseCancelling))
+
+        XCTAssertNil(client.pendingNoiseCancellingMode)
+        XCTAssertFalse(client.isBusy)
+    }
+
+    func testGivesUpWaitingForConfirmationAfterTimeout() async throws {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel, confirmationTimeoutNanoseconds: 10_000_000)
+
+        await client.connectAndSetNoiseCancellingMode(device: device, mode: .noiseCancelling)?.value
+        XCTAssertTrue(client.isBusy)
+
+        // No confirmation ever arrives — the safety-net timeout must
+        // eventually release the UI instead of leaving it stuck forever.
+        try await Task.sleep(nanoseconds: 60_000_000)
+
+        XCTAssertFalse(client.isBusy)
+        XCTAssertNil(client.pendingNoiseCancellingMode)
+    }
+
+    func testIgnoredRequestDoesNotChangePendingNoiseCancellingMode() {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        _ = client.connectAndSetNoiseCancellingMode(device: device, mode: .ambientSound)
+        XCTAssertEqual(client.pendingNoiseCancellingMode, .ambientSound)
+
+        // Second tap while the first is still in flight must be dropped —
+        // pendingNoiseCancellingMode must keep reflecting the request that
+        // actually went out, not this ignored one.
+        _ = client.connectAndSetNoiseCancellingMode(device: device, mode: .off)
+        XCTAssertEqual(client.pendingNoiseCancellingMode, .ambientSound)
+    }
+
+    func testChannelAutoDisconnectsShortlyAfterConfirmedCommand() async throws {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel, postCommandDisconnectDelayNanoseconds: 5_000_000)
+
+        await client.connectAndSetNoiseCancellingMode(device: device, mode: .off)?.value
+        channel.simulateReceived(setResponseFrame(for: .off))
+        XCTAssertEqual(channel.disconnectCallCount, 0)
+
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        XCTAssertEqual(channel.disconnectCallCount, 1)
+    }
+
+    func testAutoDisconnectDoesNotFireIfANewerRequestStartedMeanwhile() async throws {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel, postCommandDisconnectDelayNanoseconds: 20_000_000)
+
+        await client.connectAndSetNoiseCancellingMode(device: device, mode: .off)?.value
+        channel.simulateReceived(setResponseFrame(for: .off))
+
+        // Start a newer request before the first's auto-disconnect fires.
+        let secondTask = client.connectAndSetNoiseCancellingMode(device: device, mode: .noiseCancelling)
+        await secondTask?.value
+        channel.simulateReceived(setResponseFrame(for: .noiseCancelling))
+
+        try await Task.sleep(nanoseconds: 30_000_000)
+
+        // Only the second request's own eventual auto-disconnect should
+        // count — the first (older-generation) one must have backed off.
+        XCTAssertEqual(channel.disconnectCallCount, 1)
+    }
+
+    // MARK: - Equalizer
+
+    func testConnectAndSetEqualizerSendsInitThenWriteThenStatusRequest() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+        let bands = SonyEqualizerBands(values: [0x0a, 0x14, 0x0a, 0x0a, 0x0a, 0x0a])
+
+        await client.connectAndSetEqualizer(device: device, slot: .custom1, bands: bands)?.value
+
+        XCTAssertEqual(channel.sentFrames.count, 5)
+        XCTAssertEqual(SonyPacketCodec.decode(channel.sentFrames[0])?.dataType, SonyCommand.initDataType)
+        XCTAssertEqual(SonyPacketCodec.decode(channel.sentFrames[3])?.payload, SonyCommand.setEqualizerPayload(slot: .custom1, bands: bands))
+        XCTAssertEqual(SonyPacketCodec.decode(channel.sentFrames[4])?.payload, SonyCommand.equalizerStatusRequestPayload)
+    }
+
+    /// Regression test: preset selection must use the 4-byte
+    /// select-without-writing-bands shape, not `setEqualizerPayload` — see
+    /// `SonyCommand`'s doc comment for the "always shows Manual" bug this
+    /// caused when the two were conflated.
+    func testConnectAndSelectEqualizerSlotSendsSelectPayloadNotBandWrite() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        await client.connectAndSelectEqualizerSlot(device: device, slot: .bright)?.value
+
+        XCTAssertEqual(channel.sentFrames.count, 5)
+        XCTAssertEqual(SonyPacketCodec.decode(channel.sentFrames[3])?.payload, SonyCommand.selectEqualizerSlotPayload(slot: .bright))
+        XCTAssertEqual(SonyPacketCodec.decode(channel.sentFrames[4])?.payload, SonyCommand.equalizerStatusRequestPayload)
+    }
+
+    func testPendingEqualizerSlotClearsOnlyAfterStatusConfirmationForSlotSelection() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        await client.connectAndSelectEqualizerSlot(device: device, slot: .bright)?.value
+
+        XCTAssertEqual(client.pendingEqualizerSlot, .bright)
+        XCTAssertTrue(client.isBusy)
+
+        let bands = SonyEqualizerBands(values: SonyEqualizerSlot.bright.factoryBands!.values)
+        channel.simulateReceived(equalizerStatusResponseFrame(slot: .bright, bands: bands))
+
+        XCTAssertNil(client.pendingEqualizerSlot)
+        XCTAssertFalse(client.isBusy)
+        XCTAssertEqual(client.equalizer, SonyEqualizerState(slot: .bright, bands: bands))
+    }
+
+    func testPendingEqualizerSlotClearsOnlyAfterStatusConfirmation() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+        let bands = SonyEqualizerBands(values: [0x0a, 0x14, 0x0a, 0x0a, 0x0a, 0x0a])
+
+        await client.connectAndSetEqualizer(device: device, slot: .custom1, bands: bands)?.value
+
+        XCTAssertEqual(client.pendingEqualizerSlot, .custom1)
+        XCTAssertTrue(client.isBusy)
+
+        channel.simulateReceived(equalizerStatusResponseFrame(slot: .custom1, bands: bands))
+
+        XCTAssertNil(client.pendingEqualizerSlot)
+        XCTAssertFalse(client.isBusy)
+        XCTAssertEqual(client.equalizer, SonyEqualizerState(slot: .custom1, bands: bands))
+    }
+
+    func testEqualizerSetRequestWhileBusyIsIgnored() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        _ = client.connectAndSetEqualizer(device: device, slot: .custom1, bands: .flat)
+        let secondTask = client.connectAndSetEqualizer(device: device, slot: .custom2, bands: .flat)
+
+        XCTAssertNil(secondTask)
+        XCTAssertEqual(client.pendingEqualizerSlot, .custom1)
+    }
+
+    func testEqualizerGivesUpWaitingForConfirmationAfterTimeout() async throws {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel, confirmationTimeoutNanoseconds: 10_000_000)
+
+        await client.connectAndSetEqualizer(device: device, slot: .custom1, bands: .flat)?.value
+        XCTAssertTrue(client.isBusy)
+
+        try await Task.sleep(nanoseconds: 60_000_000)
+
+        XCTAssertFalse(client.isBusy)
+        XCTAssertNil(client.pendingEqualizerSlot)
+    }
+
+    func testEqualizerProbeCommandSendsStatusRequest() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        await client.connectAndProbe(device: device, commands: [.equalizerStatus])?.value
+
+        XCTAssertEqual(channel.sentFrames.count, 4)
+        XCTAssertEqual(SonyPacketCodec.decode(channel.sentFrames[3])?.payload, SonyCommand.equalizerStatusRequestPayload)
+    }
+}
