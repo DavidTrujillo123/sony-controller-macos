@@ -19,10 +19,19 @@ struct MenuBarContentView: View {
     var onPreviewHUD: (() -> Void)? = nil
     #if DEBUG
     var onProbeSonyProtocol: (() -> Void)? = nil
+    /// Persisted independently of the DEBUG-only buttons themselves so a
+    /// developer can hide them for day-to-day use without losing the
+    /// preference across relaunches.
+    @AppStorage("showHUDTestButton") private var showHUDTestButton = true
+    @AppStorage("showProbeButton") private var showProbeButton = true
     #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            HeadphoneModelView()
+                .frame(width: 150, height: 150)
+                .frame(maxWidth: .infinity)
+
             switch store.connectionState {
             case .connected(let device):
                 Label(device.name, systemImage: "headphones")
@@ -79,6 +88,10 @@ struct MenuBarContentView: View {
 
             Divider()
 
+            Text("Opciones")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+
             Toggle(
                 "Iniciar al iniciar sesión",
                 isOn: Binding(
@@ -89,7 +102,12 @@ struct MenuBarContentView: View {
             .font(.caption)
 
             #if DEBUG
-            if let onPreviewHUD {
+            Toggle("Mostrar botón de HUD de prueba", isOn: $showHUDTestButton)
+                .font(.caption)
+            Toggle("Mostrar botón de sondeo de protocolo", isOn: $showProbeButton)
+                .font(.caption)
+
+            if showHUDTestButton, let onPreviewHUD {
                 Divider()
                 Button("Mostrar HUD de prueba") {
                     onPreviewHUD()
@@ -97,7 +115,7 @@ struct MenuBarContentView: View {
                 .font(.caption)
             }
 
-            if let onProbeSonyProtocol {
+            if showProbeButton, let onProbeSonyProtocol {
                 Divider()
                 Button("Sondear protocolo Sony (debug)") {
                     onProbeSonyProtocol()
