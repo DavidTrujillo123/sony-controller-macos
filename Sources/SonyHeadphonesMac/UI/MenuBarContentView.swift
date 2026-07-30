@@ -30,9 +30,31 @@ struct MenuBarContentView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HeadphoneModelView()
-                .frame(width: 150, height: 150)
-                .frame(maxWidth: .infinity)
+            ZStack {
+                if let mode = sonyProtocolClient.noiseCancellingMode {
+                    // Heavier blur washes the thin waveform bars out to
+                    // near-nothing while the little solid badge circle
+                    // survives, which visually reads as an off-center blob
+                    // instead of the icon — keep the blur light and lean on
+                    // opacity/scale instead for a "glow" that still reads
+                    // as the actual glyph.
+                    Image(systemName: mode.iconName)
+                        .symbolRenderingMode(.hierarchical)
+                        .font(.system(size: 110, weight: .bold))
+                        .foregroundStyle(Color.accentColor)
+                        .opacity(0.35)
+                        .blur(radius: 6)
+                        .scaleEffect(1.3)
+                        .symbolEffect(.variableColor.iterative, options: .repeating, isActive: true)
+                        .transition(.opacity)
+                }
+                HeadphoneModelView()
+                    .frame(width: 150, height: 150)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 150)
+            .animation(.easeInOut(duration: 0.4), value: sonyProtocolClient.noiseCancellingMode)
+            .clipped()
 
             switch store.connectionState {
             case .connected(let device):
