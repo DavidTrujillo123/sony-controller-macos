@@ -7,6 +7,8 @@ import SwiftUI
 struct SpotifyControlView: View {
     @ObservedObject var spotifyController: SpotifyController
 
+    @AppStorage("appLanguage") private var appLanguage: AppLanguage = .english
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Spotify")
@@ -49,7 +51,7 @@ struct SpotifyControlView: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                Text("Spotify no está abierto")
+                Text(t("Spotify isn't open", "Spotify no está abierto", appLanguage))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }

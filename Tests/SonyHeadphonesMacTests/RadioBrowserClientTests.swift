@@ -45,7 +45,7 @@ final class RadioBrowserClientTests: XCTestCase {
         """
         let stations = try RadioBrowserClient.decodeStations(from: Data(json.utf8))
 
-        XCTAssertEqual(stations.first?.country, "País desconocido")
+        XCTAssertEqual(stations.first?.country, "Unknown country")
     }
 
     func testSkipsEntriesWithNoUsableNameOrURL() throws {

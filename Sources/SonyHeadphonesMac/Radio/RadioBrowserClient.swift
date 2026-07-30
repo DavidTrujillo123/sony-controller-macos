@@ -81,7 +81,7 @@ struct RadioBrowserClient: RadioStationProviding {
             return RadioStation(
                 id: stationuuid,
                 name: trimmedName,
-                country: displayCountry.isEmpty ? "País desconocido" : displayCountry,
+                country: displayCountry.isEmpty ? "Unknown country" : displayCountry,
                 streamURL: streamURL
             )
         }

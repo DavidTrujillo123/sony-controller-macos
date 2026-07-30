@@ -5,6 +5,7 @@ struct ConnectionHUDView: View {
     let deviceName: String
 
     @State private var didAppear = false
+    @AppStorage("appLanguage") private var appLanguage: AppLanguage = .english
 
     var body: some View {
         VStack(spacing: 12) {
@@ -16,7 +17,7 @@ struct ConnectionHUDView: View {
             VStack(spacing: 2) {
                 Text(deviceName)
                     .font(.headline)
-                Text("Conectado")
+                Text(t("Connected", "Conectado", appLanguage))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }

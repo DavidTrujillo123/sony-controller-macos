@@ -7,6 +7,8 @@ import SwiftUI
 struct RadioControlView: View {
     @ObservedObject var radioController: RadioController
 
+    @AppStorage("appLanguage") private var appLanguage: AppLanguage = .english
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
@@ -29,12 +31,12 @@ struct RadioControlView: View {
                     Text(station.country)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                } else if let errorMessage = radioController.errorMessage {
-                    Text(errorMessage)
+                } else if radioController.errorMessage != nil {
+                    Text(t("Couldn't load a station — try again", "No se pudo cargar una radio — inténtalo de nuevo", appLanguage))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 } else {
-                    Text("Toca reproducir para empezar")
+                    Text(t("Tap play to start", "Toca reproducir para empezar", appLanguage))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }

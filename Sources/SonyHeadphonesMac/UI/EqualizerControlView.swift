@@ -8,10 +8,12 @@ struct EqualizerControlView: View {
     let onSelectPreset: (SonyEqualizerSlot) -> Void
     let onCommitBands: (SonyEqualizerBands) -> Void
 
+    @AppStorage("appLanguage") private var appLanguage: AppLanguage = .english
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text("Ecualizador")
+                Text(t("Equalizer", "Ecualizador", appLanguage))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()

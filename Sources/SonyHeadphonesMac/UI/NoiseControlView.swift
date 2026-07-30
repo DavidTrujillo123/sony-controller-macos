@@ -21,10 +21,12 @@ struct NoiseControlView: View {
     var isBusy: Bool = false
     let onSelect: (SonyNoiseCancellingMode) -> Void
 
-    private static let options: [(mode: SonyNoiseCancellingMode, label: String, icon: String)] = [
-        (.noiseCancelling, "Cancelación", SonyNoiseCancellingMode.noiseCancelling.iconName),
-        (.ambientSound, "Ambiente", SonyNoiseCancellingMode.ambientSound.iconName),
-        (.off, "Desactivado", SonyNoiseCancellingMode.off.iconName),
+    @AppStorage("appLanguage") private var appLanguage: AppLanguage = .english
+
+    private static let options: [(mode: SonyNoiseCancellingMode, en: String, es: String, icon: String)] = [
+        (.noiseCancelling, "Noise Cancellation", "Cancelación de ruido", SonyNoiseCancellingMode.noiseCancelling.iconName),
+        (.ambientSound, "Ambient Sound", "Sonido ambiental", SonyNoiseCancellingMode.ambientSound.iconName),
+        (.off, "Off", "Desactivado", SonyNoiseCancellingMode.off.iconName),
     ]
 
     var body: some View {
@@ -54,7 +56,7 @@ struct NoiseControlView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(isBusy)
-                .help(option.label)
+                .help(t(option.en, option.es, appLanguage))
             }
         }
         .padding(4)

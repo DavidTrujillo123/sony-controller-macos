@@ -22,6 +22,7 @@ struct MenuBarContentView: View {
     var onPreviewHUD: (() -> Void)? = nil
     @AppStorage("showRadioSection") private var showRadioSection = true
     @AppStorage("showSpotifySection") private var showSpotifySection = true
+    @AppStorage("appLanguage") private var appLanguage: AppLanguage = .english
     #if DEBUG
     var onProbeSonyProtocol: (() -> Void)? = nil
     /// Persisted independently of the DEBUG-only buttons themselves so a
@@ -43,7 +44,7 @@ struct MenuBarContentView: View {
                     .font(.headline)
 
                 HStack(spacing: 4) {
-                    Text("Conectado")
+                    Text(t("Connected", "Conectado", appLanguage))
                     Spacer()
                     if let batteryLevel = batteryLevelController.batteryLevel {
                         Label("\(batteryLevel)%", systemImage: batteryIconName(for: batteryLevel))
@@ -91,9 +92,9 @@ struct MenuBarContentView: View {
                     onCommitBands: onCommitEqualizerBands
                 )
             case .disconnected:
-                Label("Sin conexión", systemImage: "headphones.circle")
+                Label(t("Not connected", "Sin conexión", appLanguage), systemImage: "headphones.circle")
                     .font(.headline)
-                Text("Esperando WH-1000XM5…")
+                Text(t("Waiting for WH-1000XM5…", "Esperando WH-1000XM5…", appLanguage))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -118,21 +119,27 @@ struct MenuBarContentView: View {
 
             Divider()
 
-            Menu("Opciones") {
+            Menu(t("Options", "Opciones", appLanguage)) {
                 Toggle(
-                    "Iniciar al iniciar sesión",
+                    t("Start at login", "Iniciar al iniciar sesión", appLanguage),
                     isOn: Binding(
                         get: { loginItemController.isEnabled },
                         set: { _ in loginItemController.toggle() }
                     )
                 )
 
-                Toggle("Mostrar radio", isOn: $showRadioSection)
-                Toggle("Mostrar Spotify", isOn: $showSpotifySection)
+                Toggle(t("Show radio", "Mostrar radio", appLanguage), isOn: $showRadioSection)
+                Toggle(t("Show Spotify", "Mostrar Spotify", appLanguage), isOn: $showSpotifySection)
+
+                Picker(t("Language", "Idioma", appLanguage), selection: $appLanguage) {
+                    ForEach(AppLanguage.allCases) { language in
+                        Text(language.displayName).tag(language)
+                    }
+                }
 
                 #if DEBUG
-                Toggle("Mostrar botón de HUD de prueba", isOn: $showHUDTestButton)
-                Toggle("Mostrar botón de sondeo de protocolo", isOn: $showProbeButton)
+                Toggle(t("Show test HUD button", "Mostrar botón de HUD de prueba", appLanguage), isOn: $showHUDTestButton)
+                Toggle(t("Show protocol probe button", "Mostrar botón de sondeo de protocolo", appLanguage), isOn: $showProbeButton)
                 #endif
             }
             .font(.caption)
@@ -140,7 +147,7 @@ struct MenuBarContentView: View {
             #if DEBUG
             if showHUDTestButton, let onPreviewHUD {
                 Divider()
-                Button("Mostrar HUD de prueba") {
+                Button(t("Show test HUD", "Mostrar HUD de prueba", appLanguage)) {
                     onPreviewHUD()
                 }
                 .font(.caption)
@@ -148,7 +155,7 @@ struct MenuBarContentView: View {
 
             if showProbeButton, let onProbeSonyProtocol {
                 Divider()
-                Button("Sondear protocolo Sony (debug)") {
+                Button(t("Probe Sony protocol (debug)", "Sondear protocolo Sony (debug)", appLanguage)) {
                     onProbeSonyProtocol()
                 }
                 .font(.caption)
@@ -173,7 +180,7 @@ struct MenuBarContentView: View {
 
             Divider()
 
-            Button("Salir") {
+            Button(t("Quit", "Salir", appLanguage)) {
                 NSApplication.shared.terminate(nil)
             }
             .keyboardShortcut("q")
