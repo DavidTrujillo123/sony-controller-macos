@@ -56,12 +56,22 @@ final class SonyDeviceProtocolClient: ObservableObject {
 
     init(
         channel: SonyRFCOMMChannelConnecting,
-        // Deliberately conservative — tried shrinking this to 400ms
-        // (2026-07-29) to make the UI feel snappier, and against real
-        // hardware the headset got stuck retransmitting its handshake
-        // reply and never answered any feature request at all. Don't
-        // shrink this without extensive real-hardware soak testing.
-        interCommandDelayNanoseconds: UInt64 = 1_500_000_000,
+        // Retuned 2026-07-30. The 2026-07-29 failure at 400ms predates the
+        // ack-toggle-bit fix and the connect handshake preamble, both of
+        // which were the real cause of that stall — worth retrying once
+        // those landed. Timed a real probe with timestamped logs:
+        // SDP+RFCOMM+handshake+2 round trips is under 900ms total, so at
+        // 1.5s this delay alone was ~2/3 of the ~3s users felt per action.
+        // Retested empirically against real hardware, 8 consecutive ANC
+        // changes (off/ambient/noiseCancelling cycles via
+        // --anc-cycle-test) at each candidate value:
+        //   400ms: 1/4 failed on first try (connect hung, safety-net
+        //          timeout had to recover it) — too aggressive.
+        //   800ms: 8/8 succeeded on first try across two full runs.
+        // 800ms roughly halves the ~2.3-3s an action used to take down to
+        // ~1.5-1.6s. Don't drop below this without the same kind of
+        // soak-testing — this number came from real failures, twice now.
+        interCommandDelayNanoseconds: UInt64 = 800_000_000,
         postCommandDisconnectDelayNanoseconds: UInt64 = 2_000_000_000,
         confirmationTimeoutNanoseconds: UInt64 = 6_000_000_000,
         // A probe's own commands aren't individually confirmed (see
