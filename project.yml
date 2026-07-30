@@ -33,6 +33,7 @@ targets:
         LSUIElement: true
         NSBluetoothAlwaysUsageDescription: "SonyHeadphonesMac necesita acceso a Bluetooth para detectar y controlar tus audífonos Sony WH-1000XM5."
         NSBluetoothPeripheralUsageDescription: "SonyHeadphonesMac necesita acceso a Bluetooth para detectar y controlar tus audífonos Sony WH-1000XM5."
+        NSAppleEventsUsageDescription: "SonyHeadphonesMac necesita controlar Spotify para mostrar la canción actual y manejar la reproducción."
         NSPrincipalClass: NSApplication
         CFBundleExecutable: "$(EXECUTABLE_NAME)"
         CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)"

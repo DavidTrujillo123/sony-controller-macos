@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         provider: RadioBrowserClient(),
         player: AVPlayerRadioAudioPlayer()
     )
+    lazy var spotifyController = SpotifyController(client: AppleScriptSpotifyClient())
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         store.$lastConnectionEvent
@@ -49,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         loginItemController.ensureRegisteredAtLaunch()
         store.start()
+        spotifyController.start()
 
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--preview-hud") {
@@ -146,11 +148,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 print("[BatteryTest] nivel: \(self?.batteryLevelController.batteryLevel.map(String.init) ?? "nil")")
             }
         }
+        if ProcessInfo.processInfo.arguments.contains("--spotify-test") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+                guard let self else { return }
+                print("[SpotifyTest] corriendo: \(self.spotifyController.isRunning)")
+                print("[SpotifyTest] reproduciendo: \(self.spotifyController.isPlaying)")
+                print("[SpotifyTest] canción: \(self.spotifyController.trackName ?? "nil") — \(self.spotifyController.artistName ?? "nil")")
+            }
+        }
         #endif
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         store.stop()
+        spotifyController.stop()
         // Close the RFCOMM channel cleanly on quit — leaving it dangling
         // risks the device replaying/retransmitting a stale message into
         // the next launch's fresh session.

@@ -23,6 +23,7 @@ struct SonyHeadphonesMacApp: App {
             sonyProtocolClient: appDelegate.sonyProtocolClient,
             radioController: appDelegate.radioController,
             batteryLevelController: appDelegate.batteryLevelController,
+            spotifyController: appDelegate.spotifyController,
             onSelectNoiseCancellingMode: { appDelegate.setNoiseCancellingMode($0) },
             onSelectEqualizerPreset: { appDelegate.selectEqualizerPreset($0) },
             onCommitEqualizerBands: { appDelegate.setEqualizerBands($0) },
@@ -37,6 +38,7 @@ struct SonyHeadphonesMacApp: App {
             sonyProtocolClient: appDelegate.sonyProtocolClient,
             radioController: appDelegate.radioController,
             batteryLevelController: appDelegate.batteryLevelController,
+            spotifyController: appDelegate.spotifyController,
             onSelectNoiseCancellingMode: { appDelegate.setNoiseCancellingMode($0) },
             onSelectEqualizerPreset: { appDelegate.selectEqualizerPreset($0) },
             onCommitEqualizerBands: { appDelegate.setEqualizerBands($0) }
