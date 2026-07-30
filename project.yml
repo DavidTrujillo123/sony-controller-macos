@@ -2,11 +2,7 @@ name: SonyHeadphonesMac
 options:
   bundleIdPrefix: com.local.sonyheadphonesmac
   deploymentTarget:
-    # Bumped from 13.0 on this branch (experimental, visual-only) so the
-    # animated mode icons can use SF Symbols' symbolEffect (macOS 14+).
-    # The actual Liquid Glass look (macOS 26+) is separately gated with
-    # `if #available` and falls back to a plain material on 14-25.
-    macOS: "14.0"
+    macOS: "13.0"
   createIntermediateGroups: true
 
 configs:
@@ -29,7 +25,7 @@ targets:
         SWIFT_VERSION: "5.0"
         ENABLE_HARDENED_RUNTIME: NO
         CODE_SIGN_STYLE: Automatic
-        MACOSX_DEPLOYMENT_TARGET: "14.0"
+        MACOSX_DEPLOYMENT_TARGET: "13.0"
         GENERATE_INFOPLIST_FILE: NO
     info:
       path: Sources/SonyHeadphonesMac/Info.plist
@@ -62,7 +58,7 @@ targets:
       base:
         SWIFT_VERSION: "5.0"
         GENERATE_INFOPLIST_FILE: YES
-        MACOSX_DEPLOYMENT_TARGET: "14.0"
+        MACOSX_DEPLOYMENT_TARGET: "13.0"
     dependencies:
       - target: SonyHeadphonesMac
 

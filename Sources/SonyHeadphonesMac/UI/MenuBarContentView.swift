@@ -30,27 +30,9 @@ struct MenuBarContentView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ZStack {
-                if let mode = sonyProtocolClient.noiseCancellingMode {
-                    // A solid silhouette (unlike the old waveform glyphs)
-                    // keeps enough mass under blur to still read clearly as
-                    // the icon instead of washing out or collapsing into an
-                    // off-center blob.
-                    Image(systemName: mode.iconName)
-                        .font(.system(size: 110, weight: .bold))
-                        .foregroundStyle(Color.accentColor)
-                        .opacity(0.3)
-                        .blur(radius: 10)
-                        .scaleEffect(1.3)
-                        .transition(.opacity)
-                }
-                HeadphoneModelView()
-                    .frame(width: 150, height: 150)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 150)
-            .animation(.easeInOut(duration: 0.4), value: sonyProtocolClient.noiseCancellingMode)
-            .clipped()
+            HeadphoneModelView()
+                .frame(width: 150, height: 150)
+                .frame(maxWidth: .infinity)
 
             switch store.connectionState {
             case .connected(let device):
