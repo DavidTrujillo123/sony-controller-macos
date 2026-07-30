@@ -20,6 +20,8 @@ pruebas directas contra hardware) y está documentado en detalle, incluyendo
 un error de mapeo que se cometió con ANC y cómo se detectó y corrigió, en
 la sección ["Protocolo Sony"](#protocolo-sony).
 
+![Demo del menú](docs/demo.gif)
+
 ## Requisitos
 
 - macOS 13+ (probado en macOS 26.5)
