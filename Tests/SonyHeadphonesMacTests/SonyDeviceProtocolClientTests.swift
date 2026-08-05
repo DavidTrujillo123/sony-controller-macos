@@ -7,14 +7,16 @@ final class SonyDeviceProtocolClientTests: XCTestCase {
 
     private func makeClient(
         channel: FakeSonyRFCOMMChannel,
-        postCommandDisconnectDelayNanoseconds: UInt64 = 1_000_000_000,
-        confirmationTimeoutNanoseconds: UInt64 = 1_000_000_000
+        idleDisconnectDelayNanoseconds: UInt64 = 1_000_000_000,
+        confirmationTimeoutNanoseconds: UInt64 = 1_000_000_000,
+        reusedSessionConfirmationTimeoutNanoseconds: UInt64 = 1_000_000_000
     ) -> SonyDeviceProtocolClient {
         SonyDeviceProtocolClient(
             channel: channel,
             interCommandDelayNanoseconds: 1_000_000,
-            postCommandDisconnectDelayNanoseconds: postCommandDisconnectDelayNanoseconds,
-            confirmationTimeoutNanoseconds: confirmationTimeoutNanoseconds
+            idleDisconnectDelayNanoseconds: idleDisconnectDelayNanoseconds,
+            confirmationTimeoutNanoseconds: confirmationTimeoutNanoseconds,
+            reusedSessionConfirmationTimeoutNanoseconds: reusedSessionConfirmationTimeoutNanoseconds
         )
     }
 
@@ -393,9 +395,9 @@ final class SonyDeviceProtocolClientTests: XCTestCase {
         XCTAssertEqual(client.pendingNoiseCancellingMode, .ambientSound)
     }
 
-    func testChannelAutoDisconnectsShortlyAfterConfirmedCommand() async throws {
+    func testChannelDisconnectsOnceTheSessionHasBeenIdleAfterAConfirmedCommand() async throws {
         let channel = FakeSonyRFCOMMChannel()
-        let client = makeClient(channel: channel, postCommandDisconnectDelayNanoseconds: 5_000_000)
+        let client = makeClient(channel: channel, idleDisconnectDelayNanoseconds: 5_000_000)
 
         await client.connectAndSetNoiseCancellingMode(device: device, mode: .off)?.value
         channel.simulateReceived(setResponseFrame(for: .off))
@@ -406,9 +408,9 @@ final class SonyDeviceProtocolClientTests: XCTestCase {
         XCTAssertEqual(channel.disconnectCallCount, 1)
     }
 
-    func testAutoDisconnectDoesNotFireIfANewerRequestStartedMeanwhile() async throws {
+    func testIdleDisconnectDoesNotFireIfANewerRequestStartedMeanwhile() async throws {
         let channel = FakeSonyRFCOMMChannel()
-        let client = makeClient(channel: channel, postCommandDisconnectDelayNanoseconds: 20_000_000)
+        let client = makeClient(channel: channel, idleDisconnectDelayNanoseconds: 20_000_000)
 
         await client.connectAndSetNoiseCancellingMode(device: device, mode: .off)?.value
         channel.simulateReceived(setResponseFrame(for: .off))
@@ -423,6 +425,135 @@ final class SonyDeviceProtocolClientTests: XCTestCase {
         // Only the second request's own eventual auto-disconnect should
         // count — the first (older-generation) one must have backed off.
         XCTAssertEqual(channel.disconnectCallCount, 1)
+    }
+
+    // MARK: - Session reuse
+
+    /// The channel used to be dropped a couple of seconds after every
+    /// command, so each ANC/EQ change paid a fresh SDP query, RFCOMM open
+    /// and handshake — that reconnect, not the protocol itself, was where
+    /// most of the "it takes a second or two to switch modes" came from.
+    func testSecondActionReusesTheOpenSessionInsteadOfReconnecting() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        await client.connectAndSetNoiseCancellingMode(device: device, mode: .off)?.value
+        channel.simulateReceived(setResponseFrame(for: .off))
+        XCTAssertEqual(channel.connectCallCount, 1)
+        let framesAfterFirst = channel.sentFrames.count
+
+        await client.connectAndSetNoiseCancellingMode(device: device, mode: .noiseCancelling)?.value
+
+        XCTAssertEqual(channel.connectCallCount, 1, "must not reconnect for a follow-up action")
+        // Just the SET — no init/connect/device-info preamble repeated.
+        XCTAssertEqual(channel.sentFrames.count, framesAfterFirst + 1)
+        XCTAssertEqual(
+            SonyPacketCodec.decode(channel.sentFrames[framesAfterFirst])?.payload,
+            SonyCommand.setNoiseCancellingModePayload(.noiseCancelling)
+        )
+    }
+
+    func testSessionIsNotReusedAfterTheChannelClosed() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+
+        await client.connectAndSetNoiseCancellingMode(device: device, mode: .off)?.value
+        channel.simulateReceived(setResponseFrame(for: .off))
+        channel.simulateClosed()
+
+        await client.connectAndSetNoiseCancellingMode(device: device, mode: .noiseCancelling)?.value
+
+        XCTAssertEqual(channel.connectCallCount, 2, "a closed channel can't be reused")
+        XCTAssertEqual(
+            SonyPacketCodec.decode(channel.sentFrames.last!)?.payload,
+            SonyCommand.setNoiseCancellingModePayload(.noiseCancelling)
+        )
+    }
+
+    func testSessionIsNotReusedForADifferentDevice() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel)
+        let otherDevice = BluetoothDeviceInfo(name: "Other", address: "11:22:33:44:55:66")
+
+        await client.connectAndSetNoiseCancellingMode(device: device, mode: .off)?.value
+        channel.simulateReceived(setResponseFrame(for: .off))
+
+        await client.connectAndSetNoiseCancellingMode(device: otherDevice, mode: .off)?.value
+
+        XCTAssertEqual(channel.connectCallCount, 2)
+        XCTAssertEqual(channel.connectedDevice, otherDevice)
+    }
+
+    /// An RFCOMM channel can die without `rfcommChannelClosed` ever firing,
+    /// so a reused session can look live while silently swallowing writes.
+    /// That must recover by itself rather than making the user tap again
+    /// and wonder why nothing happened.
+    func testUnansweredReusedSessionReconnectsAndRetriesOnItsOwn() async throws {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(channel: channel, reusedSessionConfirmationTimeoutNanoseconds: 10_000_000)
+
+        await client.connectAndSetNoiseCancellingMode(device: device, mode: .off)?.value
+        channel.simulateReceived(setResponseFrame(for: .off))
+        XCTAssertEqual(channel.connectCallCount, 1)
+
+        // Reuses the (now silently dead) session and gets nothing back.
+        await client.connectAndSetNoiseCancellingMode(device: device, mode: .noiseCancelling)?.value
+        try await Task.sleep(nanoseconds: 60_000_000)
+
+        XCTAssertEqual(channel.connectCallCount, 2, "must reconnect and re-send by itself")
+        XCTAssertEqual(
+            SonyPacketCodec.decode(channel.sentFrames.last!)?.payload,
+            SonyCommand.setNoiseCancellingModePayload(.noiseCancelling)
+        )
+        XCTAssertTrue(client.isBusy, "the retry is a real in-flight request awaiting its own confirmation")
+
+        channel.simulateReceived(setResponseFrame(for: .noiseCancelling))
+        XCTAssertFalse(client.isBusy)
+        XCTAssertNil(client.pendingNoiseCancellingMode)
+    }
+
+    /// The automatic retry must not itself retry — a permanently dead
+    /// channel would otherwise reconnect in a loop forever.
+    func testAutomaticRetryGivesUpInsteadOfLoopingWhenItAlsoGoesUnanswered() async throws {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = makeClient(
+            channel: channel,
+            confirmationTimeoutNanoseconds: 10_000_000,
+            reusedSessionConfirmationTimeoutNanoseconds: 10_000_000
+        )
+
+        await client.connectAndSetNoiseCancellingMode(device: device, mode: .off)?.value
+        channel.simulateReceived(setResponseFrame(for: .off))
+        await client.connectAndSetNoiseCancellingMode(device: device, mode: .noiseCancelling)?.value
+
+        try await Task.sleep(nanoseconds: 150_000_000)
+
+        XCTAssertEqual(channel.connectCallCount, 2, "exactly one automatic retry")
+        XCTAssertFalse(client.isBusy)
+        XCTAssertNil(client.pendingNoiseCancellingMode)
+    }
+
+    /// The pre-command delay is a ceiling for a silent device, not a wait
+    /// every action pays: once the device has actually answered the
+    /// handshake there's nothing left to wait for.
+    func testProceedsAsSoonAsTheDeviceAnswersInsteadOfWaitingTheFullDelay() async {
+        let channel = FakeSonyRFCOMMChannel()
+        let client = SonyDeviceProtocolClient(
+            channel: channel,
+            interCommandDelayNanoseconds: 2_000_000_000,
+            idleDisconnectDelayNanoseconds: 10_000_000_000,
+            confirmationTimeoutNanoseconds: 10_000_000_000
+        )
+        channel.framesToDeliverAfterSend = [
+            SonyPacketCodec.encode(SonyPacket(dataType: SonyCommand.commandDataType, sequenceNumber: 0, payload: [0x25, 0x00]))
+        ]
+
+        let start = Date()
+        await client.connectAndSetNoiseCancellingMode(device: device, mode: .off)?.value
+        let elapsed = Date().timeIntervalSince(start)
+
+        XCTAssertLessThan(elapsed, 0.5, "waited out the ceiling instead of the device's actual reply")
+        XCTAssertTrue(channel.sentFrames.contains { SonyPacketCodec.decode($0)?.payload == SonyCommand.setNoiseCancellingModePayload(.off) })
     }
 
     // MARK: - Equalizer

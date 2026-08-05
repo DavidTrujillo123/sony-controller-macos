@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
+        observeSystemSleepAndWake()
         loginItemController.ensureRegisteredAtLaunch()
         store.start()
         spotifyController.start()
@@ -153,11 +154,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if ProcessInfo.processInfo.arguments.contains("--spotify-test") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+            Task { [weak self] in
                 guard let self else { return }
-                print("[SpotifyTest] corriendo: \(self.spotifyController.isRunning)")
-                print("[SpotifyTest] reproduciendo: \(self.spotifyController.isPlaying)")
-                print("[SpotifyTest] canción: \(self.spotifyController.trackName ?? "nil") — \(self.spotifyController.artistName ?? "nil")")
+                // The menu isn't open in this mode, so ask for the fast
+                // poll rate explicitly — otherwise this reads the idle
+                // cadence and looks broken.
+                self.spotifyController.setMenuVisible(true)
+                for i in 0..<6 {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    print("[SpotifyTest] t=\(i * 2)s corriendo: \(self.spotifyController.isRunning) reproduciendo: \(self.spotifyController.isPlaying)")
+                    print("[SpotifyTest]   canción: \(self.spotifyController.trackName ?? "nil") — \(self.spotifyController.artistName ?? "nil") [\(self.spotifyController.albumName ?? "nil")]")
+                    let duration = self.spotifyController.duration.map { String(format: "%.1f", $0) } ?? "nil"
+                    print("[SpotifyTest]   posición: \(String(format: "%.1f", self.spotifyController.position))s / \(duration)s")
+                }
             }
         }
         #endif
@@ -170,6 +179,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // risks the device replaying/retransmitting a stale message into
         // the next launch's fresh session.
         sonyProtocolClient.disconnect()
+    }
+
+    /// Sleeping breaks things quietly, which is the problem: the Bluetooth
+    /// link goes down without the headphones "disconnecting" as far as the
+    /// app is concerned, and macOS's battery property comes back out of
+    /// sync on the other side. Neither shows up as an event the rest of the
+    /// app already listens for, so both used to persist until something
+    /// else happened to shake them loose — a stale battery reading for up
+    /// to a refresh interval, and (now that the RFCOMM session is kept open
+    /// across actions) a session that looks live but isn't.
+    private func observeSystemSleepAndWake() {
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.sonyProtocolClient.disconnect()
+            }
+        }
+        center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.batteryLevelController.refreshNow()
+                if let device = self.store.connectionState.device {
+                    self.probeUntilLoaded(device: device)
+                }
+            }
+        }
     }
 
     /// Probes ANC + EQ status on connect, and retries a few times if

@@ -11,6 +11,8 @@ final class FakeSpotifyClient: SpotifyClient, @unchecked Sendable {
     private var _playPauseCallCount = 0
     private var _nextTrackCallCount = 0
     private var _previousTrackCallCount = 0
+    private var _seekTargets: [Double] = []
+    private var _fetchStateCallCount = 0
 
     var state: SpotifyPlaybackState {
         get { lock.withLock { _state } }
@@ -20,9 +22,14 @@ final class FakeSpotifyClient: SpotifyClient, @unchecked Sendable {
     var playPauseCallCount: Int { lock.withLock { _playPauseCallCount } }
     var nextTrackCallCount: Int { lock.withLock { _nextTrackCallCount } }
     var previousTrackCallCount: Int { lock.withLock { _previousTrackCallCount } }
+    var seekTargets: [Double] { lock.withLock { _seekTargets } }
+    var fetchStateCallCount: Int { lock.withLock { _fetchStateCallCount } }
 
     func fetchState() -> SpotifyPlaybackState? {
-        state
+        lock.withLock {
+            _fetchStateCallCount += 1
+            return _state
+        }
     }
 
     func playPause() {
@@ -35,6 +42,10 @@ final class FakeSpotifyClient: SpotifyClient, @unchecked Sendable {
 
     func previousTrack() {
         lock.withLock { _previousTrackCallCount += 1 }
+    }
+
+    func seek(toSeconds seconds: Double) {
+        lock.withLock { _seekTargets.append(seconds) }
     }
 }
 

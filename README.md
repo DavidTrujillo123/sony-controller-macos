@@ -48,7 +48,7 @@ xcodebuild -project SonyHeadphonesMac.xcodeproj -scheme SonyHeadphonesMac -desti
 xcodebuild -project SonyHeadphonesMac.xcodeproj -scheme SonyHeadphonesMac -destination 'platform=macOS' test
 ```
 
-91 tests unitarios, todos corriendo sin hardware Bluetooth/audio real (ver más abajo).
+144 tests unitarios, todos corriendo sin hardware Bluetooth/audio real (ver más abajo).
 
 ## Ver el HUD 3D sin tener los audífonos a mano
 
@@ -124,7 +124,12 @@ Sources/SonyHeadphonesMac/
     SonyEqualizerState.swift           — struct: slot activo + sus bandas actuales
     SonyRFCOMMChannelConnecting.swift  — protocolo (permite inyectar un fake en tests)
     IOBluetoothSonyChannel.swift       — implementación real: SDP query + IOBluetoothRFCOMMChannel
-    SonyDeviceProtocolClient.swift     — orquestador: handshake + peticiones + confirmación + log de bytes crudos
+    SonyDeviceProtocolClient.swift     — orquestador: sesión reutilizable + handshake + confirmación + log de bytes crudos
+  Spotify/
+    SpotifyPlaybackState.swift         — struct de datos (estado, canción, artista, álbum, posición, duración)
+    SpotifyClient.swift                — protocolo (permite inyectar un fake en tests)
+    AppleScriptSpotifyClient.swift     — implementación real: AppleScript contra la app de escritorio
+    SpotifyController.swift            — ObservableObject: sondeo adaptativo + posición interpolada localmente
   Radio/
     RadioStation.swift                 — struct de datos (nombre, país, URL del stream)
     RadioStationProviding.swift        — protocolo (permite inyectar un fake en tests)
@@ -135,7 +140,7 @@ Sources/SonyHeadphonesMac/
   Battery/
     SonyBatteryLevelProviding.swift     — protocolo (permite inyectar un fake en tests)
     IOBluetoothBatteryLevelReader.swift — implementación real: selector privado de IOBluetoothDevice
-    BatteryLevelController.swift        — ObservableObject: refresco periódico mientras esté conectado
+    BatteryLevelController.swift        — ObservableObject: refresco periódico + tratamiento del 0 "todavía no sincronizado"
 
 Resources/
   Sony_WH-1000XM5.usdz                 — modelo 3D (ver CREDITS.md)
@@ -164,6 +169,8 @@ Tests/SonyHeadphonesMacTests/
   RadioControllerTests.swift
   FakeSonyBatteryLevelProviding.swift
   BatteryLevelControllerTests.swift
+  FakeSpotifyClient.swift
+  SpotifyControllerTests.swift
 ```
 
 Toda la lógica de negocio (matching de dispositivo, máquina de estados,
@@ -176,9 +183,14 @@ Las capas que sí tocan sistemas externos —`IOBluetoothConnectionWatcher`
 requieren hardware/daemon real; se validan con el checklist manual de
 abajo. Toda la orquestación alrededor sí está cubierta con fakes
 inyectados: `VolumeController` (reintentos de lookup, clamping 0–1,
-desconexión, cambios externos de volumen), y `SonyDeviceProtocolClient`
+desconexión, cambios externos de volumen), `SonyDeviceProtocolClient`
 (orden de handshake→batería→ANC, números de secuencia, reensamblado de
-frames fragmentados, manejo de frames corruptos, desconexión). El framing
+frames fragmentados, manejo de frames corruptos, desconexión, reutilización
+de sesión y su reintento automático), `BatteryLevelController` (el
+tratamiento del `0` "todavía no sincronizado", lecturas fallidas que no
+borran el nivel) y `SpotifyController` (interpolación de la posición,
+actualización optimista de los comandos, seek con clamping, ritmo de
+sondeo según el menú esté abierto o no). El framing
 del protocolo Sony (`SonyPacketCodec`) tiene tests exhaustivos de
 round-trip, incluyendo bytes que colisionan con los delimitadores. El
 modelo 3D también tiene cobertura automatizada: la normalización
@@ -260,6 +272,62 @@ el momento exacto de la lectura, son la única fuente confiable** — cualquier
 mapeo derivado de "orden asumido del ciclo del botón" o de confirmaciones
 después de un comando de escritura (que podría no haber funcionado) debe
 tratarse con sospecha hasta verificarse así.
+
+### Latencia de un cambio de modo
+
+Un cambio de ANC o EQ tardaba ~1.5-2s (y ~2.3s el de EQ). Casi nada de eso
+era el protocolo: era **reconectar**. Cada acción abría una conexión RFCOMM
+nueva y la cerraba ~2s después, así que cada una volvía a pagar la secuencia
+completa: cierre del canal anterior (0.5s de espera para que la pila
+Bluetooth lo suelte de verdad) + SDP query + apertura del canal + handshake
+de 3 frames + una espera fija antes del primer comando. El comando en sí es
+un round trip.
+
+Dos cambios, y el orden importa porque el primero es el que manda:
+
+1. **La sesión se reutiliza** (`SonyDeviceProtocolClient.runWithSession`).
+   Si el canal ya está abierto y con handshake hecho contra ese mismo
+   dispositivo, la acción se salta SDP, apertura, handshake y espera, y
+   sale directo. El canal se cierra por inactividad (2 min) en vez de a los
+   2s de cada comando, que es lo que garantizaba que *ninguna* acción
+   pudiera aprovechar la anterior. La segunda acción en adelante —o sea, el
+   caso normal: el menú abierto y el usuario probando modos— cuesta un
+   round trip.
+2. **La espera previa al comando pasó de ser fija a ser un techo**
+   (`waitForDeviceReply`). Los 800ms calibrados contra hardware real siguen
+   ahí, pero como límite: si el audífono ya contestó el handshake, no hay
+   nada que esperar y se continúa. Esto es más seguro que simplemente
+   bajar el número (400ms falló 1 de cada 4 veces en la calibración de
+   2026-07-30) porque no adivina: espera evidencia de que el dispositivo
+   está al día, y solo cae en los 800ms si no dice nada.
+
+Medido contra el WH-1000XM5 real (2026-08-03, `--anc-cycle-test`, del
+"Pidiendo X…" a la confirmación del audífono), con la sesión ya caliente:
+
+| Cambio            | Antes    | Ahora  |
+|-------------------|----------|--------|
+| `off`             | ~1.5-1.6s | 54 ms |
+| `ambientSound`    | ~1.5-1.6s | 42 ms |
+| `noiseCancelling` | ~1.5-1.6s | 43 ms |
+| `off`             | ~1.5-1.6s | 49 ms |
+
+4/4 aplicaron al primer intento. El primer cambio tras conectar (o tras el
+cierre por inactividad) sigue costando la conexión en frío — eso no se
+puede evitar, solo dejar de pagarlo en cada acción.
+
+El riesgo que introduce mantener el canal abierto es que un canal RFCOMM
+puede morirse sin que `rfcommChannelClosed` llegue nunca, con lo cual
+parece vivo pero se traga todo lo que se le escriba. Por eso una sesión
+reutilizada usa un timeout de confirmación mucho más corto (2.5s en vez de
+6s) y, si vence, la app **cierra la sesión y reintenta el mismo comando en
+frío una sola vez**, sin que el usuario se entere. El reintento ya no tiene
+sesión que reutilizar, así que no puede entrar en bucle.
+
+Efecto secundario que también se arregló: `rfcommChannelClosed` ahora
+verifica que el canal que se cerró sea el que la app está usando. Tanto un
+`disconnect()` explícito como el cierre previo a una reconexión entregan ese
+callback para un canal ya descartado, y podía llegar *después* de que un
+canal nuevo estuviera abierto — anulándolo silenciosamente.
 
 ### Sin resolver
 
@@ -351,6 +419,74 @@ simplemente deja de mostrar el dato en vez de fallar. Se refresca cada 60s
 mientras el audífono esté conectado (la batería se agota con el tiempo, a
 diferencia del ANC/EQ que no cambian solos).
 
+### El 0% pegado
+
+macOS contesta `0` mientras su propio handshake de batería con el audífono
+está desincronizado, y eso pasa bastante más seguido que solo al conectar:
+también al despertar el Mac, después de un ciclo de apagado/encendido del
+audífono, y tras re-emparejar. El bug reportado ("a veces se queda en 0%")
+era eso: se publicaba ese `0` como si fuera una lectura.
+
+Ahora un `0` se trata como **"todavía no se sabe"**, no como un dato, y
+solo se cree cuando se repite:
+
+- **Durante el warm-up no se publica nada** mientras siga contestando `0`.
+  Antes se publicaba en cada intento, así que la insignia decía "0%" durante
+  todo el minuto de reintentos — que es exactamente el síntoma. Una insignia
+  que aparece unos segundos tarde se lee mucho mejor que una que está
+  segura y equivocada. Un `0` que sobrevive los 30 intentos sí se muestra:
+  a esa altura una batería realmente agotada es la explicación más probable.
+- **El mismo criterio aplica en régimen**, no solo al conectar — que es
+  donde caen los ceros de después de despertar o de un ciclo de apagado.
+  Un `0` a mitad de sesión no reemplaza un nivel bueno hasta repetirse.
+- **Una lectura fallida (`nil`) ya no borra el nivel que había.** El lector
+  lanza un proceso auxiliar; que un `spawn` falle una vez no dice nada
+  sobre la batería, pero vaciaba la insignia hasta el sondeo siguiente, un
+  minuto después.
+- **Mientras no haya una lectura confiable se reintenta cada 2s**, no cada
+  60s. El intervalo largo es para cuando ya hay un dato bueno.
+- **Al despertar el Mac se fuerza un `refreshNow()`** (y se rehace el
+  sondeo de ANC/EQ, y se suelta la sesión RFCOMM al dormir). Nada de eso
+  llega como un evento de conexión, así que antes quedaba obsoleto hasta
+  que algo más lo sacudiera.
+
+## Spotify
+
+Sección independiente del Sony: controla lo que Spotify esté haciendo, como
+cualquier otro widget de barra de menú. Vía AppleScript (su diccionario es
+estable, público, y no necesita la Web API ni OAuth para control básico).
+
+Toda lectura y toda escritura es un Apple Event, demasiado caro para
+dispararlo al ritmo que necesitaría una barra de progreso. La solución tiene
+tres partes:
+
+- **La posición se interpola localmente.** Una vez que se sabe dónde va la
+  canción, la posición es un reloj: se adelanta cada 250ms en el proceso y
+  cada sondeo la vuelve a anclar. Se mueve suave sin preguntarle a Spotify
+  varias veces por segundo.
+- **Los comandos se aplican de inmediato y se confirman después.** Lo que
+  hacía sentir lentos a los botones no era el Apple Event (son decenas de
+  ms) sino que la UI mostraba el estado viejo hasta el siguiente sondeo. Al
+  tocar play/pausa el ícono cambia ya; el sondeo de confirmación (200ms
+  después, porque Spotify no refleja el comando al instante) corrige si
+  hiciera falta.
+- **El ritmo de sondeo se adapta.** 1s con el menú abierto, 15s cerrado —
+  nadie está leyendo el nombre de la canción mientras el menú no se ve, y
+  la app corre todo el día. Abrir el menú fuerza un sondeo inmediato en vez
+  de hacer esperar el intervalo largo.
+
+La barra de progreso es arrastrable (`set player position to`). Mientras se
+arrastra manda la posición del dedo, no la del controlador, para que el
+pulgar no pelee con el tiempo corriendo por debajo; se manda un solo seek al
+soltar, no uno por pixel.
+
+Detalle de unidades, que es la parte fácil de equivocar: Spotify reporta
+`duration of current track` en **milisegundos** y `player position` en
+**segundos**. Ambos cruzan el puente como enteros en milisegundos a
+propósito — formatear un `real` con `as string` pasa por el locale del
+usuario, así que una máquina con `,` como separador decimal devolvería
+"12,345" y se parsearía como basura.
+
 ## Radio
 
 Sección independiente del Sony (no requiere el audífono conectado — solo
@@ -431,6 +567,39 @@ con `url` como respaldo si viene vacía).
     debe requerir múltiples intentos para que cada uno tome efecto (este
     fue un bug real, ver la sección de arriba sobre el fix de
     confirmación).
+22. **Latencia de la sesión reutilizada**: con el menú abierto, cambia el
+    modo ANC y espera a que confirme; luego cambia a otro modo. El primero
+    tarda ~1s (conexión en frío), el segundo debe sentirse casi inmediato.
+    En el log de debug la segunda acción debe decir "Reutilizando el canal
+    ya abierto" y **no** volver a mostrar el handshake. Lo mismo mezclando
+    ANC y EQ.
+23. Deja el menú cerrado más de 2 minutos y vuelve a cambiar el modo →
+    debe funcionar igual (reconecta en frío tras el cierre por
+    inactividad), solo que otra vez con la latencia del primer cambio.
+24. Apaga el audífono con la app corriendo y vuelve a encenderlo → ANC/EQ
+    deben recargarse solos, y la batería debe pasar de vacía al valor real
+    (nunca quedarse mostrando "0%"). Ver `--battery-test` para seguirlo con
+    timestamps.
+25. Duerme el Mac con el audífono conectado y despiértalo → la batería debe
+    re-sincronizarse en segundos, y un cambio de ANC debe seguir
+    funcionando al primer intento (la sesión RFCOMM se suelta al dormir).
+26. **Spotify**: con Spotify abierto y sonando algo, abre el menú → deben
+    verse canción, artista, una barra de progreso avanzando suavemente, y
+    los tiempos transcurrido/total. Verifica que el total coincida con la
+    duración real de la canción — si saliera 1000× más grande o más chica,
+    la unidad de `duration` cambió (ver la nota de unidades en la sección
+    "Spotify").
+27. Toca play/pausa → el ícono debe cambiar en el momento, sin esperar. Lo
+    mismo con siguiente/anterior (la barra debe volver a 0 de inmediato).
+28. Arrastra la barra de progreso y suelta → Spotify debe saltar a esa
+    posición, y la barra debe quedarse ahí (no volver atrás al siguiente
+    sondeo).
+29. Cierra Spotify con el menú abierto → la sección debe pasar a "Spotify
+    no está abierto" sin barra ni controles. Vuelve a abrirlo → debe
+    reaparecer sola.
+30. Con Spotify sonando y el menú **cerrado**, revisa que la app no esté
+    disparando Apple Events cada segundo (el ritmo pasa a 15s). Se puede
+    seguir con `--spotify-test`, que fuerza el ritmo rápido a propósito.
 
 ## Créditos
 
@@ -452,10 +621,12 @@ revisar el entitlement `com.apple.security.device.bluetooth`.
 - **Verificar activación de presets de fábrica**: confirmar (o corregir)
   si escribir la curva propia de un preset realmente lo activa — ver nota
   en "Ecualizador".
-- **Robustez del protocolo Sony**: manejar mejor la reconexión y el ruido
-  de notificaciones no relacionadas (`0xc9,0x01` y similares) que a veces
+- **Robustez del protocolo Sony**: manejar mejor el ruido de
+  notificaciones no relacionadas (`0xc9,0x01` y similares) que a veces
   compiten con la respuesta que se está esperando.
-- **Mantener la conexión persistente en vez de reconectar cada vez**: hoy
-  cada cambio (ANC o EQ) abre una conexión RFCOMM nueva (~1-2s de
-  latencia) y la cierra unos segundos después. Mantenerla abierta
-  mientras el menú está en uso reduciría la latencia percibida.
+- **Carátula del álbum en la sección de Spotify**: `artwork url of current
+  track` está disponible, pero implica descargar y cachear la imagen, así
+  que quedó fuera por ahora.
+- **Batería izquierda/derecha por separado**: los selectores hermanos
+  (`batteryPercentLeft`/`batteryPercentRight`) existen; falta confirmar si
+  el WH-1000XM5 los contesta o si solo responde el agregado.

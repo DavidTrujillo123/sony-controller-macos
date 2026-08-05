@@ -150,6 +150,16 @@ final class IOBluetoothSonyChannel: NSObject, SonyRFCOMMChannelConnecting {
     }
 
     @objc func rfcommChannelClosed(_ rfcommChannel: IOBluetoothRFCOMMChannel!) {
+        // Only react to the channel we're currently using. Both an explicit
+        // `disconnect()` and the teardown a cold `connect()` does first
+        // deliver this callback for a channel we've already let go of — and
+        // it can arrive *after* a replacement channel is open. Acting on it
+        // blindly would nil out the live channel (silently breaking every
+        // later `send`) and report a closure that, from the caller's point
+        // of view, never happened. `SonyDeviceProtocolClient` now keeps a
+        // session open across actions, so that stale callback is no longer
+        // a theoretical race — it lands in the middle of normal use.
+        guard rfcommChannel === self.rfcommChannel else { return }
         self.rfcommChannel = nil
         onClosed?()
     }

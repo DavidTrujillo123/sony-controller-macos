@@ -13,4 +13,6 @@ protocol SpotifyClient: Sendable {
     func playPause()
     func nextTrack()
     func previousTrack()
+    /// Jumps to `seconds` into the current track.
+    func seek(toSeconds seconds: Double)
 }
