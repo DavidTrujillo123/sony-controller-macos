@@ -46,10 +46,12 @@ SHA256=$(shasum -a 256 "$ZIP_PATH" | awk '{print $1}')
 echo "==> sha256: $SHA256"
 
 echo "==> Commit + tag v$VERSION"
-git add project.yml SonyHeadphonesMac.xcodeproj/project.pbxproj
-git commit -m "Release v$VERSION"
+git add project.yml
+if ! git diff --cached --quiet; then
+  git commit -m "Release v$VERSION"
+  git push origin HEAD
+fi
 git tag "v$VERSION"
-git push origin HEAD
 git push origin "v$VERSION"
 
 echo "==> Creando GitHub Release"
