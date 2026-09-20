@@ -78,7 +78,7 @@ cask "$CASK_TOKEN" do
   desc "Controla ANC/EQ/batería/volumen de tus Sony WH-1000XM5 desde la barra de menú"
   homepage "https://github.com/$REPO"
 
-  depends_on macos: ">= :ventura"
+  depends_on macos: :ventura
 
   app "SonyHeadphonesMac.app"
 
