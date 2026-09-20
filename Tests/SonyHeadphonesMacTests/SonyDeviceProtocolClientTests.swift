@@ -223,7 +223,7 @@ final class SonyDeviceProtocolClientTests: XCTestCase {
 
         channel.simulateReceived([SonyPacketCodec.startByte, 0xff, 0xff, SonyPacketCodec.endByte])
 
-        XCTAssertTrue(client.connectionLog.contains { $0.contains("no se pudo decodificar") })
+        XCTAssertTrue(client.connectionLog.contains { $0.contains("could not decode") })
     }
 
     func testChannelClosedMarksDisconnected() async {

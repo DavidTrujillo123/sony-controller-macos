@@ -46,7 +46,7 @@ final class RadioController: ObservableObject {
                 self.play(station)
             } catch {
                 guard !Task.isCancelled else { return }
-                self.errorMessage = "No se pudo cargar una radio — inténtalo de nuevo"
+                self.errorMessage = "Couldn't load a station — try again"
             }
             self.isLoading = false
         }

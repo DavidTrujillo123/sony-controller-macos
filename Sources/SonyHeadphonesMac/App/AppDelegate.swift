@@ -112,11 +112,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await waitUntilIdle()
                 for mode in [SonyNoiseCancellingMode.off, .ambientSound, .noiseCancelling, .off] {
                     try? await Task.sleep(nanoseconds: 1_000_000_000) // pause like a real user, not a poll
-                    print("[CycleTest] Pidiendo \(mode)…")
+                    print("[CycleTest] Requesting \(mode)…")
                     self.setNoiseCancellingMode(mode)
                     await waitUntilIdle()
                     let landed = self.sonyProtocolClient.noiseCancellingMode == mode
-                    print("[CycleTest] \(mode) -> \(landed ? "OK en el primer intento" : "NO SE APLICÓ")")
+                    print("[CycleTest] \(mode) -> \(landed ? "OK on first try" : "DID NOT APPLY")")
                 }
             }
         }
@@ -138,9 +138,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 Task {
                     await self.radioController.next().value
-                    print("[RadioTest] estación: \(self.radioController.currentStation?.name ?? "nil") — \(self.radioController.currentStation?.country ?? "?")")
-                    print("[RadioTest] reproduciendo: \(self.radioController.isPlaying)")
-                    print("[RadioTest] error: \(self.radioController.errorMessage ?? "ninguno")")
+                    print("[RadioTest] station: \(self.radioController.currentStation?.name ?? "nil") — \(self.radioController.currentStation?.country ?? "?")")
+                    print("[RadioTest] playing: \(self.radioController.isPlaying)")
+                    print("[RadioTest] error: \(self.radioController.errorMessage ?? "none")")
                 }
             }
         }
@@ -149,7 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 for i in 0..<20 {
                     try? await Task.sleep(nanoseconds: 3_000_000_000)
                     guard let self else { return }
-                    print("[BatteryTest] t=\(i*3)s nivel: \(self.batteryLevelController.batteryLevel.map(String.init) ?? "nil")")
+                    print("[BatteryTest] t=\(i*3)s level: \(self.batteryLevelController.batteryLevel.map(String.init) ?? "nil")")
                 }
             }
         }
@@ -162,10 +162,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.spotifyController.setMenuVisible(true)
                 for i in 0..<6 {
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
-                    print("[SpotifyTest] t=\(i * 2)s corriendo: \(self.spotifyController.isRunning) reproduciendo: \(self.spotifyController.isPlaying)")
-                    print("[SpotifyTest]   canción: \(self.spotifyController.trackName ?? "nil") — \(self.spotifyController.artistName ?? "nil") [\(self.spotifyController.albumName ?? "nil")]")
+                    print("[SpotifyTest] t=\(i * 2)s running: \(self.spotifyController.isRunning) playing: \(self.spotifyController.isPlaying)")
+                    print("[SpotifyTest]   track: \(self.spotifyController.trackName ?? "nil") — \(self.spotifyController.artistName ?? "nil") [\(self.spotifyController.albumName ?? "nil")]")
                     let duration = self.spotifyController.duration.map { String(format: "%.1f", $0) } ?? "nil"
-                    print("[SpotifyTest]   posición: \(String(format: "%.1f", self.spotifyController.position))s / \(duration)s")
+                    print("[SpotifyTest]   position: \(String(format: "%.1f", self.spotifyController.position))s / \(duration)s")
                 }
             }
         }

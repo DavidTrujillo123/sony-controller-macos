@@ -94,26 +94,26 @@ final class IOBluetoothSonyChannel: NSObject, SonyRFCOMMChannelConnecting {
 
     @objc func sdpQueryComplete(_ device: IOBluetoothDevice!, status: IOReturn) {
         guard status == kIOReturnSuccess, let services = device.services as? [IOBluetoothSDPServiceRecord] else {
-            onLog?("SDP query falló o no devolvió servicios (status=\(status))")
+            onLog?("SDP query failed or returned no services (status=\(status))")
             failConnect()
             return
         }
 
-        onLog?("SDP encontró \(services.count) servicio(s):")
+        onLog?("SDP found \(services.count) service(s):")
         var candidates: [(name: String, channelID: BluetoothRFCOMMChannelID)] = []
         for (index, service) in services.enumerated() {
-            let name = service.getServiceName() ?? "(sin nombre)"
+            let name = service.getServiceName() ?? "(unnamed)"
             var channelID: BluetoothRFCOMMChannelID = 0
             if service.getRFCOMMChannelID(&channelID) == kIOReturnSuccess {
                 candidates.append((name, channelID))
                 onLog?("  [\(index)] \"\(name)\" — RFCOMM channel \(channelID)")
             } else {
-                onLog?("  [\(index)] \"\(name)\" — sin canal RFCOMM")
+                onLog?("  [\(index)] \"\(name)\" — no RFCOMM channel")
             }
         }
 
         guard !candidates.isEmpty else {
-            onLog?("Ningún servicio expone un canal RFCOMM")
+            onLog?("No service exposes an RFCOMM channel")
             failConnect()
             return
         }

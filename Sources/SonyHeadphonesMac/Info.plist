@@ -26,11 +26,11 @@
 		<true/>
 	</dict>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>SonyHeadphonesMac necesita controlar Spotify para mostrar la canción actual y manejar la reproducción.</string>
+	<string>SonyHeadphonesMac needs to control Spotify to show the current track and handle playback.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>SonyHeadphonesMac necesita acceso a Bluetooth para detectar y controlar tus audífonos Sony WH-1000XM5.</string>
+	<string>SonyHeadphonesMac needs Bluetooth access to detect and control your Sony WH-1000XM5 headphones.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
-	<string>SonyHeadphonesMac necesita acceso a Bluetooth para detectar y controlar tus audífonos Sony WH-1000XM5.</string>
+	<string>SonyHeadphonesMac needs Bluetooth access to detect and control your Sony WH-1000XM5 headphones.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

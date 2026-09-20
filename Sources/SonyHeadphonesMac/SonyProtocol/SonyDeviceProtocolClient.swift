@@ -168,7 +168,7 @@ final class SonyDeviceProtocolClient: ObservableObject {
         commands: [SonyProbeCommand] = [.battery, .noiseCancellingStatus]
     ) -> Task<Void, Never>? {
         guard !isBusy else {
-            log("Ignorando solicitud — ya hay una conexión/comando en curso")
+            log("Ignoring request — a connection/command is already in progress")
             return nil
         }
         isBusy = true
@@ -325,7 +325,7 @@ final class SonyDeviceProtocolClient: ObservableObject {
         body: @escaping () async -> Void
     ) -> Task<Void, Never>? {
         guard !isBusy else {
-            log("Ignorando solicitud — ya hay una conexión/comando en curso")
+            log("Ignoring request — a connection/command is already in progress")
             return nil
         }
         isBusy = true
@@ -507,13 +507,13 @@ final class SonyDeviceProtocolClient: ObservableObject {
             // cold timeout and can't loop.)
             if let retry = self.retryOnConfirmationTimeout {
                 self.retryOnConfirmationTimeout = nil
-                self.log("Sesión reutilizada sin respuesta — reconectando y reintentando")
+                self.log("Reused session got no response — reconnecting and retrying")
                 self.dropSession()
                 retry()
                 return
             }
 
-            self.log("Sin confirmación del audífono tras varios segundos — liberando el control")
+            self.log("No confirmation from the headphones after several seconds — releasing control")
             self.scheduleIdleDisconnect(generation: generation)
         }
     }
@@ -523,13 +523,13 @@ final class SonyDeviceProtocolClient: ObservableObject {
     /// which every request bumps — so a newer request implicitly cancels
     /// this and schedules its own). Without it the channel would stay open
     /// indefinitely just receiving and acking unrelated device
-    /// notifications (see README "Protocolo Sony" — the `0xc9,0x01` field).
+    /// notifications (see docs/PROTOCOL.md "Sony protocol" — the `0xc9,0x01` field).
     private func scheduleIdleDisconnect(generation: Int) {
         Task { [weak self] in
             guard let self else { return }
             try? await Task.sleep(nanoseconds: self.idleDisconnectDelayNanoseconds)
             guard self.connectionGeneration == generation else { return }
-            self.log("Sesión inactiva — cerrando el canal")
+            self.log("Idle session — closing the channel")
             self.disconnect()
         }
     }
@@ -628,7 +628,7 @@ final class SonyDeviceProtocolClient: ObservableObject {
                 interpretIfNoiseCancellingUpdate(packet)
                 interpretIfEqualizerUpdate(packet)
             } else {
-                log("  (no se pudo decodificar como SonyPacket — checksum/tamaño no coincide)")
+                log("  (could not decode as SonyPacket — checksum/size mismatch)")
             }
         }
     }

@@ -1,16 +1,16 @@
 #!/bin/bash
-# Corta un release: compila Release, firma ad-hoc, empaqueta, sube a GitHub
-# Releases y actualiza el Cask del tap de Homebrew.
+# Cuts a release: builds Release, ad-hoc signs, packages, uploads a
+# GitHub Release, and updates the Homebrew tap's Cask.
 #
-# Uso: scripts/release.sh <version>   (ej: scripts/release.sh 0.2.0)
+# Usage: scripts/release.sh <version>   (e.g. scripts/release.sh 0.2.0)
 #
-# Requiere: xcodegen, gh (autenticado con permiso 'repo'), un checkout local
-# del tap en TAP_DIR (por defecto ../homebrew-sony-controller-macos, se
-# clona solo si no existe).
+# Requires: xcodegen, gh (authenticated with 'repo' scope), a local
+# checkout of the tap at TAP_DIR (defaults to
+# ../homebrew-sony-controller-macos, cloned automatically if missing).
 
 set -euo pipefail
 
-VERSION="${1:?Uso: scripts/release.sh <version>, ej: 0.2.0}"
+VERSION="${1:?Usage: scripts/release.sh <version>, e.g. 0.2.0}"
 REPO="DavidTrujillo123/sony-controller-macos"
 TAP_REPO="DavidTrujillo123/homebrew-sony-controller-macos"
 CASK_TOKEN="sony-controller-macos"
@@ -22,24 +22,24 @@ trap 'rm -rf "$BUILD_DIR"' EXIT
 cd "$ROOT_DIR"
 
 if [[ -n "$(git status --porcelain)" ]]; then
-  echo "Hay cambios sin commitear. Commitea o descarta antes de hacer release." >&2
+  echo "There are uncommitted changes. Commit or discard them before releasing." >&2
   exit 1
 fi
 
-echo "==> Actualizando MARKETING_VERSION a $VERSION en project.yml"
+echo "==> Updating MARKETING_VERSION to $VERSION in project.yml"
 sed -i '' "s/MARKETING_VERSION: \".*\"/MARKETING_VERSION: \"$VERSION\"/" project.yml
 
 echo "==> xcodegen generate"
 xcodegen generate
 
-echo "==> Compilando Release"
+echo "==> Building Release"
 xcodebuild -project SonyHeadphonesMac.xcodeproj -scheme SonyHeadphonesMac \
   -configuration Release -derivedDataPath "$BUILD_DIR" build
 
 APP_PATH="$BUILD_DIR/Build/Products/Release/SonyHeadphonesMac.app"
 ZIP_PATH="$BUILD_DIR/SonyHeadphonesMac-$VERSION.zip"
 
-echo "==> Empaquetando $APP_PATH"
+echo "==> Packaging $APP_PATH"
 ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$ZIP_PATH"
 
 SHA256=$(shasum -a 256 "$ZIP_PATH" | awk '{print $1}')
@@ -54,7 +54,7 @@ fi
 git tag "v$VERSION"
 git push origin "v$VERSION"
 
-echo "==> Creando GitHub Release"
+echo "==> Creating GitHub Release"
 gh release create "v$VERSION" "$ZIP_PATH" \
   --repo "$REPO" \
   --title "v$VERSION" \
@@ -62,7 +62,7 @@ gh release create "v$VERSION" "$ZIP_PATH" \
 
 ASSET_URL="https://github.com/$REPO/releases/download/v$VERSION/SonyHeadphonesMac-$VERSION.zip"
 
-echo "==> Actualizando tap ($TAP_REPO)"
+echo "==> Updating tap ($TAP_REPO)"
 if [[ ! -d "$TAP_DIR" ]]; then
   gh repo clone "$TAP_REPO" "$TAP_DIR"
 fi
@@ -75,7 +75,7 @@ cask "$CASK_TOKEN" do
 
   url "$ASSET_URL"
   name "Sony Controller macOS"
-  desc "Controla ANC/EQ/batería/volumen de tus Sony WH-1000XM5 desde la barra de menú"
+  desc "Control ANC/EQ/battery/volume for your Sony WH-1000XM5 from the menu bar"
   homepage "https://github.com/$REPO"
 
   depends_on macos: :ventura
@@ -99,6 +99,6 @@ git add "Casks/$CASK_TOKEN.rb"
 git commit -m "sony-controller-macos $VERSION"
 git push
 
-echo "==> Listo. Instalar con:"
+echo "==> Done. Install with:"
 echo "    brew tap DavidTrujillo123/sony-controller-macos"
 echo "    brew install --cask $CASK_TOKEN"

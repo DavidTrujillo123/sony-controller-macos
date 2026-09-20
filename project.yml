@@ -53,9 +53,9 @@ targets:
       path: Sources/SonyHeadphonesMac/Info.plist
       properties:
         LSUIElement: true
-        NSBluetoothAlwaysUsageDescription: "SonyHeadphonesMac necesita acceso a Bluetooth para detectar y controlar tus audífonos Sony WH-1000XM5."
-        NSBluetoothPeripheralUsageDescription: "SonyHeadphonesMac necesita acceso a Bluetooth para detectar y controlar tus audífonos Sony WH-1000XM5."
-        NSAppleEventsUsageDescription: "SonyHeadphonesMac necesita controlar Spotify para mostrar la canción actual y manejar la reproducción."
+        NSBluetoothAlwaysUsageDescription: "SonyHeadphonesMac needs Bluetooth access to detect and control your Sony WH-1000XM5 headphones."
+        NSBluetoothPeripheralUsageDescription: "SonyHeadphonesMac needs Bluetooth access to detect and control your Sony WH-1000XM5 headphones."
+        NSAppleEventsUsageDescription: "SonyHeadphonesMac needs to control Spotify to show the current track and handle playback."
         NSPrincipalClass: NSApplication
         CFBundleExecutable: "$(EXECUTABLE_NAME)"
         CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)"
