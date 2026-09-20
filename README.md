@@ -22,7 +22,22 @@ la sección ["Protocolo Sony"](#protocolo-sony).
 
 ![Demo del menú](docs/demo.gif)
 
-## Requisitos
+## Instalar (usuario final, sin Xcode)
+
+```sh
+brew tap DavidTrujillo123/sony-controller-macos
+brew install --cask sony-controller-macos
+```
+
+La app no está notarizada (no hay cuenta de Apple Developer detrás), así
+que Gatekeeper podría marcarla como de "desarrollador no identificado". El
+Cask ya se encarga de quitar el atributo de cuarentena tras instalar, por
+lo que en general abre sin aviso. Si aun así macOS se queja, click derecho
+→ Abrir la primera vez.
+
+Para desinstalar: `brew uninstall --cask sony-controller-macos`.
+
+## Desarrollo — requisitos
 
 - macOS 13+ (probado en macOS 26.5)
 - Xcode 15+ (probado con Xcode 26.5 / Swift 6.3)
@@ -47,6 +62,18 @@ de nuevo.
 xcodebuild -project SonyHeadphonesMac.xcodeproj -scheme SonyHeadphonesMac -destination 'platform=macOS' build
 xcodebuild -project SonyHeadphonesMac.xcodeproj -scheme SonyHeadphonesMac -destination 'platform=macOS' test
 ```
+
+## Publicar un release nuevo
+
+```sh
+scripts/release.sh 0.2.0
+```
+
+Compila Release, firma ad-hoc, empaqueta el `.app`, sube el zip como
+GitHub Release, y actualiza el Cask en el tap
+(`DavidTrujillo123/homebrew-sony-controller-macos`) con la versión y el
+sha256 nuevos. Requiere `gh` autenticado y un checkout del tap en
+`../homebrew-sony-controller-macos` (se clona solo si no existe).
 
 144 tests unitarios, todos corriendo sin hardware Bluetooth/audio real (ver más abajo).
 
