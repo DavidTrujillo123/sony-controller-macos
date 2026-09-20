@@ -67,6 +67,7 @@ if [[ ! -d "$TAP_DIR" ]]; then
   gh repo clone "$TAP_REPO" "$TAP_DIR"
 fi
 
+mkdir -p "$TAP_DIR/Casks"
 cat > "$TAP_DIR/Casks/$CASK_TOKEN.rb" <<EOF
 cask "$CASK_TOKEN" do
   version "$VERSION"
