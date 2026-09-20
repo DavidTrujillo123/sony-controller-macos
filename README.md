@@ -26,6 +26,7 @@ la sección ["Protocolo Sony"](#protocolo-sony).
 
 ```sh
 brew tap DavidTrujillo123/sony-controller-macos
+brew trust --tap DavidTrujillo123/sony-controller-macos   # tap no oficial, hay que confiar en él una vez
 brew install --cask sony-controller-macos
 ```
 
